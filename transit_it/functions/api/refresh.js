@@ -16,7 +16,7 @@ export async function onRequest({request,env}){
  const auth=request.headers.get('Authorization')||'',key=auth.startsWith('Bearer ')?auth.slice(7):'';
  if(key.length<32||key.length>256||!await equalSecret(key,env.PORTAL_REFRESH_KEY))return json({error:'Owner refresh key was not accepted'},401);
  try{
-  const upstream=await fetch(hook,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000)});
+  const upstream=await fetch(hook.toString(),{method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000)});
   if(!upstream.ok)return json({error:`Cloudflare rejected the refresh (${upstream.status}). Check the deployment hook.`},502);
   return json({accepted:true,message:'Refresh build requested. The previous snapshot remains available until the build succeeds.'},202);
  }catch{return json({error:'Cloudflare could not start the refresh. The existing snapshot is unchanged.'},502);}

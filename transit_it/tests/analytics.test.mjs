@@ -47,7 +47,8 @@ test('Refresh rejects missing configuration, wrong origin and bad owner keys',as
 test('Authenticated refresh calls only the configured deployment hook and reports upstream failures',async()=>{
  const original=globalThis.fetch;let called;
  try{globalThis.fetch=async(url,options)=>{called={url:String(url),options};return new Response('{}',{status:200});};
- assert.equal((await onRequest({request:req({Authorization:'Bearer '+key}),env})).status,202);assert.equal(called.url,hook);assert.equal(called.options.method,'POST');
+ assert.equal((await onRequest({request:req({Authorization:'Bearer '+key}),env})).status,202);assert.equal(called.url,hook);assert.equal(called.options.method,'POST');assert.equal(called.options.redirect,'manual');
+ globalThis.fetch=async()=>new Response(null,{status:302,headers:{Location:'https://example.org'}});assert.equal((await onRequest({request:req({Authorization:'Bearer '+key}),env})).status,502);
  globalThis.fetch=async()=>new Response('fail',{status:500});assert.equal((await onRequest({request:req({Authorization:'Bearer '+key}),env})).status,502);
  }finally{globalThis.fetch=original;}
 });
