@@ -1,8 +1,8 @@
-# Transit IT Portal & GTFS block analytics
+# Route & Block Distance
 
-The new **Transit IT Portal** matches the CIS Tools Portal's white/charcoal/red theme and is hosted as a separate Cloudflare Pages Free project at [transit-it-portal.pages.dev](https://transit-it-portal.pages.dev). It always fetches OC Transpo's official live GTFS during builds, includes owner-controlled Fetch now, and uses a native Cloudflare Cron Trigger for daily refresh at 00:05 UTC. Hosting, encrypted refresh credentials, and the daily trigger are configured.
+**Route & Block Distance** matches the CIS Tools Portal's white/charcoal/red theme and is hosted as a separate Cloudflare Pages Free project at [Route & Block Distance](https://transit-it-portal.pages.dev). It always fetches OC Transpo's official live GTFS during builds, uses a native Cloudflare Cron Trigger for daily refresh at 00:05 UTC. The site shows retrieval time and calendar coverage alongside the distance and duration tables. Visitors cannot request feed refreshes.
 
-See **[Transit IT deployment and preview instructions](transit_it/README.md)**. Local preview: `python3 transit_it/build.py`, then `python3 transit_it/preview.py` at **http://127.0.0.1:8770**.
+See **[Deployment and preview instructions](transit_it/README.md)**. Local preview: `python3 transit_it/build.py`, then `python3 transit_it/preview.py` at **http://127.0.0.1:8770**.
 
 ## Original standalone Python portal
 

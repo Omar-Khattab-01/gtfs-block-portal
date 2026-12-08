@@ -1,4 +1,4 @@
-name: Refresh Transit IT feed
+name: Rebuild distance portal
 on:
   workflow_dispatch:
 permissions:

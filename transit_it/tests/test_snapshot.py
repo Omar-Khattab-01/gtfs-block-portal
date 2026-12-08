@@ -33,7 +33,7 @@ class SnapshotTests(unittest.TestCase):
             files=[p for p in (root/'site').rglob('*') if p.is_file()]
             self.assertLess(len(files),20000);self.assertTrue(all(p.stat().st_size<25*1024*1024 for p in files))
             self.assertEqual(json.loads((root/'site/data/manifest.json').read_text())['snapshot'],manifest['snapshot'])
-            self.assertIn('Transit IT Portal',(root/'site/index.html').read_text())
+            self.assertIn('Route &amp; Block Distance',(root/'site/index.html').read_text())
     def test_failed_asset_limit_check_retains_previous_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);archive=root/'fixture.zip';synthetic_feed(archive);feed=Feed.load(archive,root/'cache')

@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {webcrypto} from 'node:crypto';
 import {activeServices,blockSummary,totals,queryTrips,csvText} from '../web/analytics.mjs';
 import {onRequest} from '../functions/api/refresh.js';
-if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const t=(id,route,start,end,extra={})=>({trip_id:id,block_id:'B',service_id:'weekday',route_id:route,route_label:route,trip_headsign:'Downtown',first_stop_name:'First',last_stop_name:'Last',frequency_template:false,distance_km:2,start,end,duration_s:end-start,issues:[],...extra});
 const calendar=[{service_id:'weekday',monday:'1',tuesday:'1',wednesday:'1',thursday:'1',friday:'1',saturday:'0',sunday:'0',start_date:'20261201',end_date:'20261231'}];
 test('Calendar uses service date, applies additions/removals and rejects rollover dates',()=>{
@@ -33,22 +31,14 @@ test('CSV retains null cells, quotes lists/text, and escapes formula-like identi
  const csv=csvText([{id:'=bad',distance:null,routes:['1','2'],note:'a,"b"'}],['id','distance','routes','note']);
  assert.ok(csv.includes("'=bad,,"));assert.ok(csv.includes('"a,""b"""'));assert.ok(csv.startsWith('\ufeff'));
 });
-const key='a'.repeat(40),hook='https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/test-hook';
-const env={PORTAL_REFRESH_KEY:key,CLOUDFLARE_DEPLOY_HOOK:hook,DAILY_REFRESH_ENABLED:'yes'};
-const req=(headers={},method='POST')=>new Request('https://transit-it.pages.dev/api/refresh',{method,headers:{Origin:'https://transit-it.pages.dev','X-Portal-Request':'1',...headers}});
-test('Refresh status discloses configuration state without exposing secrets',async()=>{
- const r=await onRequest({request:req({},'GET'),env});const text=await r.text();assert.equal(r.status,200);assert.equal(JSON.parse(text).daily_enabled,true);assert.ok(!text.includes(key));assert.ok(!text.includes('test-hook'));
-});
-test('Refresh rejects missing configuration, wrong origin and bad owner keys',async()=>{
- assert.equal((await onRequest({request:req(),env:{}})).status,503);
- assert.equal((await onRequest({request:req({Origin:'https://other.example'}),env})).status,403);
- assert.equal((await onRequest({request:req({Authorization:'Bearer '+'z'.repeat(40)}),env})).status,401);
-});
-test('Authenticated refresh calls only the configured deployment hook and reports upstream failures',async()=>{
- const original=globalThis.fetch;let called;
- try{globalThis.fetch=async(url,options)=>{called={url:String(url),options};return new Response('{}',{status:200});};
- assert.equal((await onRequest({request:req({Authorization:'Bearer '+key}),env})).status,202);assert.equal(called.url,hook);assert.equal(called.options.method,'POST');assert.equal(called.options.redirect,'manual');
- globalThis.fetch=async()=>new Response(null,{status:302,headers:{Location:'https://example.org'}});assert.equal((await onRequest({request:req({Authorization:'Bearer '+key}),env})).status,502);
- globalThis.fetch=async()=>new Response('fail',{status:500});assert.equal((await onRequest({request:req({Authorization:'Bearer '+key}),env})).status,502);
+test('Retired visitor endpoint never invokes a deployment hook, even with prior owner credentials',async()=>{
+ const original=globalThis.fetch;let calls=0;
+ try{
+  globalThis.fetch=async()=>{calls++;throw Error('No upstream requests allowed');};
+  for(const method of ['GET','POST','PUT']){
+   const response=await onRequest({request:new Request('https://example.pages.dev/api/refresh',{method,headers:{Origin:'https://example.pages.dev','X-Portal-Request':'1',Authorization:'Bearer '+'a'.repeat(40)}}),env:{PORTAL_REFRESH_KEY:'a'.repeat(40),CLOUDFLARE_DEPLOY_HOOK:'https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/unused'}});
+   assert.equal(response.status,410);assert.equal(response.headers.get('Cache-Control'),'no-store');
+  }
+  assert.equal(calls,0);
  }finally{globalThis.fetch=original;}
 });
