@@ -60,14 +60,11 @@ def write_snapshot(feed, output):
                 writer = writers[i]
                 if i in populated: writer.write(',')
                 populated.add(i)
-                writer.write(compact(trip_id)+':[')
-                first = True
+                stop_rows = []
                 for row in group:
                     stop = json.loads(row[1])
-                    if not first: writer.write(',')
-                    first = False
-                    writer.write(compact([stop.get(k, '') for k in STOP_FIELDS]))
-                writer.write(']')
+                    stop_rows.append([stop.get(k, '') for k in STOP_FIELDS])
+                writer.write(compact(trip_id)+':'+compact(stop_rows))
         for writer in writers: writer.write('}')
     finally:
         for writer in writers: writer.close()

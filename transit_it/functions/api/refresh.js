@@ -9,7 +9,7 @@ async function equalSecret(a,b){
 }
 export async function onRequest({request,env}){
  const hook=hookURL(env.CLOUDFLARE_DEPLOY_HOOK),configured=Boolean(hook&&env.PORTAL_REFRESH_KEY?.length>=32);
- if(request.method==='GET')return json({configured,daily_enabled:env.DAILY_REFRESH_ENABLED==='yes',message:configured?'Owner refresh connected':'Owner refresh awaits Cloudflare setup.'});
+ if(request.method==='GET')return json({configured,daily_enabled:configured&&env.DAILY_REFRESH_ENABLED==='yes',message:configured?'Owner refresh connected':'Owner refresh awaits Cloudflare setup.'});
  if(request.method!=='POST')return json({error:'Method not allowed'},405);
  if(request.headers.get('Origin')!==new URL(request.url).origin||request.headers.get('X-Portal-Request')!=='1')return json({error:'Use Fetch now from the portal'},403);
  if(!configured)return json({error:'Owner refresh is not connected yet. Add the deployment hook and owner key in Cloudflare.'},503);

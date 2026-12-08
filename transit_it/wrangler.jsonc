@@ -2,5 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "transit-it-portal",
   "pages_build_output_dir": "./dist",
-  "compatibility_date": "2026-12-08"
+  "compatibility_date": "2026-12-08",
+  "vars": {
+    "DAILY_REFRESH_ENABLED": "yes"
+  }
 }

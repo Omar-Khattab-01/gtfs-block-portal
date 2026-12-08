@@ -40,7 +40,7 @@ The build reads `../engine.py` and `../app.py` from the same repository checkout
 3. Generate an owner refresh key locally: `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Save it privately, then add it as secret **`PORTAL_REFRESH_KEY`** in the Pages project. Do not put it in source code or a browser URL.
 4. In the GitHub repository's **Settings → Secrets and variables → Actions**, add the same hook URL as secret **`CLOUDFLARE_TRANSIT_IT_DEPLOY_HOOK`**.
 5. Run **Actions → Refresh Transit IT feed → Run workflow** once. The workflow reports whether Cloudflare accepted the build request; confirm the resulting Pages deployment succeeds.
-6. After that test succeeds, set the Pages variable **`DAILY_REFRESH_ENABLED=yes`** and redeploy so the portal reports the schedule as connected.
+6. The deployed project enables `DAILY_REFRESH_ENABLED=yes` in `wrangler.jsonc`. The status endpoint reports it connected only when the owner key and deployment hook are also configured. Disable that flag when disconnecting the daily workflow.
 
 The GitHub workflow `.github/workflows/refresh-transit-it.yml` schedules **`5 0 * * *`**, daily at **00:05 UTC**, and also supports manual runs. GitHub scheduled jobs can start late under load; 00:05 UTC is the requested trigger time, not a guarantee that a new feed is published at that exact minute. Cloudflare then fetches and processes the feed before publishing.
 
