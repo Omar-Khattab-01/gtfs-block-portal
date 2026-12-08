@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blockwise · GTFS distance & time</title>
+<meta name="description" content="Explore scheduled GTFS distance and duration by trip and vehicle block, for a single service date.">
+<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <a class="brand" href="/" aria-label="Blockwise home"><span class="brand-mark" aria-hidden="true">b</span><span>blockwise<span class="brand-sub">GTFS WORKSPACE</span></span></a>
+  <div class="side-label">SCHEDULE EXPLORER</div>
+  <nav aria-label="Data views">
+    <button class="nav-item active" data-view="blocks"><span aria-hidden="true">▦</span> Vehicle blocks</button>
+    <button class="nav-item" data-view="trips"><span aria-hidden="true">≋</span> Individual trips</button>
+    <button class="nav-item" data-view="unassigned"><span aria-hidden="true">◇</span> Unassigned trips</button>
+  </nav>
+  <div class="side-note"><span class="small-tag">SCHEDULED SERVICE</span><p>Follow the journey from stop times to trips to vehicle blocks.</p><div class="join-chain">stop_times <span>→</span> trips <span>→</span> blocks</div></div>
+  <div class="side-bottom"><button id="method-button" class="side-link">How calculations work</button><span>Read-only GTFS analysis<br>Local workspace · v1.0</span></div>
+</aside>
+<main>
+<header class="topbar"><div class="breadcrumb">Workspace <span>/</span> <strong>OC Transpo</strong></div><span class="local-badge">LOCAL PORTAL</span></header>
+<div class="content">
+<section class="page-heading"><div><div class="eyebrow">OPERATIONS / SERVICE PLANNING</div><h1 id="view-title">Vehicle blocks</h1><p id="view-description">Scheduled distance and time, connected trip by trip.</p></div><div class="header-actions"><button class="button" id="source-button">Feed details</button><button class="button primary" id="upload-button">Upload GTFS</button></div></section>
+<div id="job-status" class="notice" role="status" hidden></div>
+<div id="error" class="notice error" role="alert" hidden></div>
+<section class="feed-strip" aria-label="Loaded feed"><div><span class="feed-icon" aria-hidden="true">▤</span><strong id="feed-label">No feed loaded</strong><span id="feed-version" class="muted"></span></div><div><span id="feed-coverage">Upload a GTFS ZIP or fetch OC Transpo.</span><button id="refresh-button" class="text-button">Fetch current feed</button></div></section>
+<section class="filter-panel" aria-label="Filters">
+  <div class="field"><label for="date">Service date</label><input type="date" id="date"></div>
+  <div class="field route-field"><label for="route">Route</label><select id="route"><option value="">All routes</option></select></div>
+  <div class="field search-field"><label for="search">Find a block, trip, or destination</label><input id="search" type="search" placeholder="Search IDs, stops, headsigns…"></div>
+  <div class="field"><label for="quality">Data quality</label><select id="quality"><option value="all">All records</option><option value="flagged">Needs review</option></select></div>
+</section>
+<div class="scope-note" id="scope-note">Each block includes every active trip, even when a route or search filter matches only part of it.</div>
+<div id="date-note" class="notice" hidden></div>
+<section class="metrics" aria-label="Selected service totals">
+  <article class="metric"><div class="metric-label">Scheduled distance</div><div class="metric-value"><span id="metric-distance">—</span><span class="unit">km</span></div><div id="distance-status" class="metric-note">From stop_times.shape_dist_traveled</div></article>
+  <article class="metric"><div class="metric-label">Trip running time</div><div class="metric-value" id="metric-time">—</div><div id="time-status" class="metric-note">Sum of scheduled trip durations</div></article>
+  <article class="metric"><div class="metric-label" id="record-label">Vehicle blocks</div><div class="metric-value" id="metric-records">—</div><div id="record-status" class="metric-note">For the selected service date</div></article>
+  <article class="metric"><div class="metric-label">Trips needing review</div><div class="metric-value" id="metric-quality">—</div><div class="metric-note">Missing values or other data flags</div></article>
+</section>
+<section class="results-panel">
+<div class="results-heading"><div><h2 id="table-title">Block overview</h2><span id="result-count" class="muted">Select a service date to begin.</span></div><div class="table-actions"><label class="sr-only" for="sort">Sort records</label><select id="sort"><option value="distance">Distance: high to low</option><option value="start">Start time</option><option value="id">Identifier</option></select><a id="export" class="button" href="#">Export CSV</a></div></div>
+<div class="table-wrap"><table id="results"><thead></thead><tbody><tr><td class="empty">Load a feed to explore its service.</td></tr></tbody></table></div>
+<div class="pagination"><span id="page-label">No records</span><div><button id="previous" class="button small" disabled>Previous</button><button id="next" class="button small" disabled>Next</button></div></div>
+</section>
+<footer><strong>Scheduled revenue-service distance.</strong> Deadhead, depot movements, and actual vehicle mileage are absent unless represented in GTFS. Times use the agency’s service day; 24:00+ stays on that day.</footer>
+</div></main></div>
+<dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-top"><div><div class="eyebrow" id="detail-kicker">SERVICE DETAIL</div><h2 id="detail-title">Detail</h2></div><button class="close-button" data-close aria-label="Close details">×</button></div><div id="detail-content"></div></dialog>
+<dialog id="upload-dialog" aria-labelledby="upload-title"><div class="dialog-top"><div><div class="eyebrow">YOUR DATA</div><h2 id="upload-title">Load a GTFS feed</h2></div><button class="close-button" data-close aria-label="Close upload">×</button></div><p>The ZIP is stored locally and read without changing any GTFS records. A separate analytics cache is created.</p><form id="upload-form"><div class="field"><label for="file">GTFS ZIP · up to 200 MB</label><input id="file" type="file" accept=".zip,application/zip" required></div><div class="field"><label for="units">shape_dist_traveled units</label><select id="units"><option value="unknown">Unconfirmed · do not calculate kilometers</option><option value="meters">Meters (OC Transpo assumption)</option><option value="kilometers">Kilometers</option></select></div><p class="muted">GTFS does not prescribe meters. Select the unit documented by the publisher. Unconfirmed distances remain unavailable.</p><button class="button primary" type="submit">Import feed</button></form></dialog>
+</body></html>
