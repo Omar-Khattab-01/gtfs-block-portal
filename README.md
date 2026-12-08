@@ -1,6 +1,6 @@
 # Transit IT Portal & GTFS block analytics
 
-The new **Transit IT Portal** matches the CIS Tools Portal's white/charcoal/red theme and is prepared for a separate Cloudflare Pages Free project. It always fetches OC Transpo's official live GTFS during builds, includes owner-controlled Fetch now, and provides a daily 00:05 UTC refresh workflow. Cloudflare connection and secrets must be configured before the hosted schedule is active.
+The new **Transit IT Portal** matches the CIS Tools Portal's white/charcoal/red theme and is hosted as a separate Cloudflare Pages Free project at [transit-it-portal.pages.dev](https://transit-it-portal.pages.dev). It always fetches OC Transpo's official live GTFS during builds, includes owner-controlled Fetch now, and uses a native Cloudflare Cron Trigger for daily refresh at 00:05 UTC. Hosting, encrypted refresh credentials, and the daily trigger are configured.
 
 See **[Transit IT deployment and preview instructions](transit_it/README.md)**. Local preview: `python3 transit_it/build.py`, then `python3 transit_it/preview.py` at **http://127.0.0.1:8770**.
 
