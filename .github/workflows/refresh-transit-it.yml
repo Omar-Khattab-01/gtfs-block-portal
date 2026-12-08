@@ -1,0 +1,33 @@
+name: Refresh Transit IT feed
+on:
+  schedule:
+    - cron: '5 0 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: transit-it-daily-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Request an official-feed rebuild on Cloudflare
+        env:
+          DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_TRANSIT_IT_DEPLOY_HOOK }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, urllib.parse, urllib.request
+          hook = os.environ.get('DEPLOY_HOOK', '')
+          parsed = urllib.parse.urlparse(hook)
+          if parsed.scheme != 'https' or parsed.hostname != 'api.cloudflare.com' or '/pages/webhooks/deploy_hooks/' not in parsed.path:
+              sys.exit('Connect the new Cloudflare project by adding the CLOUDFLARE_TRANSIT_IT_DEPLOY_HOOK repository secret.')
+          try:
+              with urllib.request.urlopen(urllib.request.Request(hook, data=b'', method='POST'), timeout=60) as response:
+                  if response.status >= 300:
+                      sys.exit('Cloudflare did not accept the feed-refresh build.')
+          except Exception:
+              sys.exit('Cloudflare could not start the refresh; the previous site deployment remains available.')
+          print('Refresh build requested. Cloudflare will fetch the official OC Transpo feed and publish a new snapshot when validation succeeds.')
+          PY

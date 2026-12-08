@@ -1,4 +1,10 @@
-# Blockwise — GTFS trip & block portal
+# Transit IT Portal & GTFS block analytics
+
+The new **Transit IT Portal** matches the CIS Tools Portal's white/charcoal/red theme and is prepared for a separate Cloudflare Pages Free project. It always fetches OC Transpo's official live GTFS during builds, includes owner-controlled Fetch now, and provides a daily 00:05 UTC refresh workflow. Cloudflare connection and secrets must be configured before the hosted schedule is active.
+
+See **[Transit IT deployment and preview instructions](transit_it/README.md)**. Local preview: `python3 transit_it/build.py`, then `python3 transit_it/preview.py` at **http://127.0.0.1:8770**.
+
+## Original standalone Python portal
 
 A local, dependency-free portal for **scheduled distance and duration**, connected from `stop_times.trip_id` to `trips.trip_id` to `trips.block_id`. Includes the current OC Transpo static-feed downloader and uploads for other GTFS ZIPs.
 

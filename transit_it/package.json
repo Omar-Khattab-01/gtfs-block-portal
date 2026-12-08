@@ -1,0 +1,10 @@
+{
+  "name": "transit-it-portal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "python3 build.py",
+    "preview": "python3 preview.py",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

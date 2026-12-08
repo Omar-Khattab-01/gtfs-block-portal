@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transit IT Portal</title>
+<meta name="description" content="Explore scheduled GTFS distance and duration by trip and vehicle block, for a single service date.">
+<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header"><a href="/" class="brand" aria-label="Transit IT home">Transit IT<span>.</span></a><div class="account-actions"><span class="header-source">OC Transpo · Schedule intelligence</span><button class="button" id="source-button">Feed details</button><button class="button primary" id="fetch-now">Fetch now</button></div></header>
+<div class="layout">
+
+<main id="main" tabindex="-1">
+<nav class="portal-nav" aria-label="Portal sections"><button class="active" id="home-button">Overview</button><button data-view="blocks">Vehicle blocks</button><button data-view="trips">Individual trips</button><button data-view="unassigned">Unassigned trips</button><button id="method-button">Methodology</button></nav>
+<div class="content">
+<div id="job-status" class="notice" role="status" hidden></div>
+<div id="error" class="notice error" role="alert" hidden></div>
+<section id="portal-home" aria-labelledby="home-title">
+<div class="home-heading"><div class="eyebrow">TRANSIT TECHNOLOGY / OC TRANSPO</div><h1 id="home-title">Transit IT Portal<span>.</span></h1><p>Scheduled service. Connected data. A clearer view of the work.</p></div>
+<div class="tool-grid">
+<button class="tool" id="open-analytics"><span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="7" y="7" width="34" height="34" rx="5"/><path d="M15 33V23m9 10V15m9 18V20"/></svg></span><div><h2>Trip &amp; block analytics</h2><p>Distance, duration, trip sequences, and the gaps between them.</p><span class="tool-action">Explore scheduled service</span></div></button>
+<button class="tool" id="open-quality"><span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="m24 5 16 7v12c0 9-9 16-16 19C17 40 8 33 8 24V12Z"/><path d="m16 24 6 6 11-13"/></svg></span><div><h2>Feed health</h2><p>Check coverage, source details, distance assumptions, and data quality.</p><span class="tool-action">Review the current feed</span></div></button>
+<button class="tool" id="open-refresh"><span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M39 19a16 16 0 0 0-28-6L6 19m0-12v12h12M9 29a16 16 0 0 0 28 6l5-6m0 12V29H30"/></svg></span><div><h2>Feed refresh</h2><p>Always fetch the current GTFS ZIP from OC Transpo’s official link.</p><span class="tool-action">Fetch the latest schedule</span></div></button>
+</div>
+<div class="refresh-summary"><div><span class="summary-label">OFFICIAL FEED</span><strong id="snapshot-updated">Loading current snapshot…</strong><span id="snapshot-note" class="muted"></span></div><div class="schedule-summary"><span class="summary-label">DAILY REFRESH</span><strong>00:05 UTC</strong><span id="schedule-state" class="muted">Checking connection…</span></div></div>
+</section>
+<section id="workspace" hidden>
+
+<section class="page-heading"><div><div class="eyebrow">OPERATIONS / SERVICE PLANNING</div><h1 id="view-title">Vehicle blocks</h1><p id="view-description">Scheduled distance and time, connected trip by trip.</p></div><div class="header-actions"><button class="button" id="back-home">Portal overview</button></div></section>
+
+<section class="feed-strip" aria-label="Loaded feed"><div><span class="feed-icon" aria-hidden="true">▤</span><strong id="feed-label">OC Transpo static GTFS</strong><span id="feed-version" class="muted"></span></div><div><span id="feed-coverage">Always sourced from the official live feed.</span><button id="refresh-button" class="text-button">Fetch now</button></div></section>
+<section class="filter-panel" aria-label="Filters">
+  <div class="field"><label for="date">Service date</label><input type="date" id="date"></div>
+  <div class="field route-field"><label for="route">Route</label><select id="route"><option value="">All routes</option></select></div>
+  <div class="field search-field"><label for="search">Find a block, trip, or destination</label><input id="search" type="search" placeholder="Search IDs, stops, headsigns…"></div>
+  <div class="field"><label for="quality">Data quality</label><select id="quality"><option value="all">All records</option><option value="flagged">Needs review</option></select></div>
+</section>
+<div class="scope-note" id="scope-note">Each block includes every active trip, even when a route or search filter matches only part of it.</div>
+<div id="date-note" class="notice" hidden></div>
+<section class="metrics" aria-label="Selected service totals">
+  <article class="metric"><div class="metric-label">Scheduled distance</div><div class="metric-value"><span id="metric-distance">—</span><span class="unit">km</span></div><div id="distance-status" class="metric-note">From stop_times.shape_dist_traveled</div></article>
+  <article class="metric"><div class="metric-label">Trip running time</div><div class="metric-value" id="metric-time">—</div><div id="time-status" class="metric-note">Sum of scheduled trip durations</div></article>
+  <article class="metric"><div class="metric-label" id="record-label">Vehicle blocks</div><div class="metric-value" id="metric-records">—</div><div id="record-status" class="metric-note">For the selected service date</div></article>
+  <article class="metric"><div class="metric-label">Trips needing review</div><div class="metric-value" id="metric-quality">—</div><div class="metric-note">Missing values or other data flags</div></article>
+</section>
+<section class="results-panel">
+<div class="results-heading"><div><h2 id="table-title">Block overview</h2><span id="result-count" class="muted">Select a service date to begin.</span></div><div class="table-actions"><label class="sr-only" for="sort">Sort records</label><select id="sort"><option value="distance">Distance: high to low</option><option value="start">Start time</option><option value="id">Identifier</option></select><a id="export" class="button" href="#">Export CSV</a></div></div>
+<div class="table-wrap"><table id="results"><thead></thead><tbody><tr><td class="empty">Load a feed to explore its service.</td></tr></tbody></table></div>
+<div class="pagination"><span id="page-label">No records</span><div><button id="previous" class="button small" disabled>Previous</button><button id="next" class="button small" disabled>Next</button></div></div>
+</section>
+</section><footer><strong>Scheduled revenue-service distance.</strong> Deadhead, depot movements, and actual vehicle mileage are absent unless represented in GTFS. Times use the agency’s service day; 24:00+ stays on that day.<br>Transit IT Portal · Read-only analytics</footer>
+</div></main></div>
+<dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-top"><div><div class="eyebrow" id="detail-kicker">SERVICE DETAIL</div><h2 id="detail-title">Detail</h2></div><button class="close-button" data-close aria-label="Close details">×</button></div><div id="detail-content"></div></dialog>
+<dialog id="refresh-dialog" aria-labelledby="refresh-title"><div class="dialog-top"><div><div class="eyebrow">OFFICIAL OC TRANSPO FEED</div><h2 id="refresh-title">Fetch the latest schedule</h2></div><button class="close-button" data-close aria-label="Close refresh">×</button></div><p>A refresh downloads OC Transpo’s current GTFS, validates it, and publishes a new snapshot. The current snapshot stays available while it builds.</p><form id="refresh-form"><div class="field"><label for="refresh-key">Owner refresh key</label><input id="refresh-key" type="password" autocomplete="off" required minlength="32" maxlength="256"></div><p class="muted">Only the site owner can request a new build. Your key stays in this page’s memory and is never included in a URL.</p><button class="button primary" id="confirm-refresh" type="submit">Fetch now</button></form><p id="refresh-config-note" class="muted"></p></dialog>
+</body></html>
