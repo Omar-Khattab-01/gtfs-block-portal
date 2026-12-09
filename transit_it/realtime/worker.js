@@ -1,4 +1,5 @@
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
 const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;
 const calendar=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -31,7 +32,7 @@ export async function collect(env,now){
   }
   const jobs=[...Array.from({length:4},(_,partition)=>({path:'merge',partition})),...Array.from({length:8},(_,partition)=>({path:'vehicles',partition}))],merged=[];
   // Bound simultaneous static-asset requests and split geometry CPU across vehicle buckets.
-  for(let i=0;i<jobs.length;i+=2)merged.push(...await Promise.all(jobs.slice(i,i+2).map(async({path,partition})=>{
+  for(let i=0;i<jobs.length;i+=2){if(i)await pause(2000);merged.push(...await Promise.all(jobs.slice(i,i+2).map(async({path,partition})=>{
    try{const r=await env.COLLECTOR.fetch('https://collector.internal/'+path+'?partition='+partition,{method:'POST'});if(!r.ok)throw Error();return {...await r.json(),kind:path};}
    catch{
     // Persist a boundary even when the child was terminated before its catch ran.
@@ -39,7 +40,7 @@ export async function collect(env,now){
     if(path==='vehicles')try{await env.DB.prepare("UPDATE rt_vehicles SET payload=json_set(payload,'$.collection_failed_at',?) WHERE bucket=?").bind(now,partition).run();}catch{console.error('Vehicle failure marker could not be persisted');}
     return {ok:false,kind:path,partition,error:'Partition invocation failed; previous observations retained'};
    }
-  })));
+  })));}
   const status={dispatch_version:2,last_check:now,first_check:now,feeds:results,partitions:merged,schedule_error,partial:results.some(r=>!r.ok)||merged.some(r=>!r.ok)};
   const previous=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(previous)status.first_check=JSON.parse(previous.payload).first_check;
   await env.DB.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('collection',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify(status),now).run();
@@ -79,11 +80,14 @@ export async function collectRemainingVehicles(env,now){
   const prior=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();
   if(!prior||JSON.parse(prior.payload).dispatch_version!==2)return; // wait for safe cutover
   const ready=await waitForVehicleCapture(env,now);
+  // Keep the two schedulers from sending the entire fleet to D1 in one burst.
+  // Waiting consumes wall time only and does not replay any missed positions.
+  if(ready)await pause(14000);
   const partitions=[];
-  for(let part=8;part<16;part+=2)partitions.push(...await Promise.all([part,part+1].map(async partition=>{
+  for(let part=8;part<16;part+=2){if(part>8)await pause(2000);partitions.push(...await Promise.all([part,part+1].map(async partition=>{
    try{if(!ready)throw Error();const response=await env.COLLECTOR.fetch('https://collector.internal/vehicles?partition='+partition,{method:'POST'});if(!response.ok)throw Error();return {...await response.json(),kind:'vehicles'};}
    catch{try{await env.DB.prepare("UPDATE rt_vehicles SET payload=json_set(payload,'$.collection_failed_at',?) WHERE bucket=?").bind(now,partition).run();}catch{console.error('Vehicle failure marker could not be persisted');}return {ok:false,kind:'vehicles',partition,error:'Partition invocation failed; previous observations retained'};}
-  })));
+  })));}
   await env.DB.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('vehicle_collection',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify({last_check:now,partitions,partial:partitions.some(p=>!p.ok)}),now).run();
  }finally{await env.DB.prepare('UPDATE rt_lock SET until_at=0 WHERE id=2').run();}
 }

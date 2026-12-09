@@ -217,7 +217,7 @@ test('Hot-state processing restores every historical field and sample exactly wi
   const parent=await db.prepare("SELECT json_remove(payload,'$.vehicles') AS metadata,(SELECT json_group_array(key) FROM json_each(v.payload,'$.vehicles')) AS ids FROM rt_vehicles v WHERE bucket=?").bind(part).all();
   let processingReads=0;const hotVehicles={};
   for(const selected of [budgetIds.slice(0,16),budgetIds.slice(16)]){
-   const slice=await db.prepare(`SELECT json_group_object(i.value,json(${hotVehicleSQL("json_extract(v.payload,'$.vehicles.'||json_quote(i.value))",'1')})) AS vehicles FROM rt_vehicles v,json_each(?1) i WHERE v.bucket=?2 AND json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL`).bind(JSON.stringify(selected),part).all();
+   const slice=await db.prepare(`WITH source(payload) AS MATERIALIZED (SELECT jsonb(payload) FROM rt_vehicles WHERE bucket=?2) SELECT json_group_object(i.value,json(${hotVehicleSQL("json_extract(v.payload,'$.vehicles.'||json_quote(i.value))",'1')})) AS vehicles FROM source v,json_each(?1) i WHERE json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL`).bind(JSON.stringify(selected),part).all();
    processingReads+=slice.meta.rows_read;Object.assign(hotVehicles,JSON.parse(slice.results[0].vehicles));
   }
   const assembled={...budgetDoc,vehicles:hotVehicles};

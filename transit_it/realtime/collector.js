@@ -91,7 +91,7 @@ export async function vehicleSlice(request,env){
  const strip=`(coalesce(json_extract(${state},'$.activity.healthy_absence_s'),0)+${step}<900 OR json_extract(${state},'$.present')=1 AND json_extract(?3,'$.'||json_quote(i.value))=1)`;
  const hot=hotVehicleSQL(state,strip);
  const selected=ordinary
-  ?await env.DB.prepare(`SELECT json_group_object(i.value,json(${hot})) AS vehicles FROM rt_vehicles v,json_each(?1) i WHERE v.bucket=?2 AND json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL`).bind(JSON.stringify(ids),partition,JSON.stringify(Object.fromEntries(records.map(r=>[r.vehicle_id,1])))).first()
+  ?await env.DB.prepare(`WITH source(payload) AS MATERIALIZED (SELECT jsonb(payload) FROM rt_vehicles WHERE bucket=?2) SELECT json_group_object(i.value,json(${hot})) AS vehicles FROM source v,json_each(?1) i WHERE json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL`).bind(JSON.stringify(ids),partition,JSON.stringify(Object.fromEntries(records.map(r=>[r.vehicle_id,1])))).first()
   :await env.DB.prepare("SELECT json_group_object(j.key,json(j.value)) AS vehicles FROM rt_vehicles v,json_each(v.payload,'$.vehicles') j WHERE v.bucket=? AND j.key IN (SELECT value FROM json_each(?))").bind(partition,JSON.stringify(ids)).first();
  const previous=metadata?{...metadata,vehicles:JSON.parse(selected?.vehicles||'{}')}:null;
  const contexts=new Map(),budget={remaining:36,fetch:env.ROUTE_ASSETS?env.ROUTE_ASSETS.fetch.bind(env.ROUTE_ASSETS):fetch,

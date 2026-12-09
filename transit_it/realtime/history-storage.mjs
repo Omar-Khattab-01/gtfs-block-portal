@@ -11,7 +11,7 @@ export function hotVehicleSQL(state,canStripTrail){
 }
 
 export function restoreOutingSQL(next,previous){
- return `(WITH input(n,o) AS (SELECT ${next},${previous}), arrays AS (
+ return `(WITH input(n,o) AS MATERIALIZED (SELECT jsonb(${next}),jsonb(${previous})), arrays AS (
  SELECT n,o,coalesce(json_extract(o,'$.visits'),'[]') AS ov,coalesce(json_extract(n,'$.visits'),'[]') AS nv,
  coalesce(json_extract(o,'$.trail'),'[]') AS ot,coalesce(json_extract(n,'$.trail'),'[]') AS nt FROM input),
  prefixes AS (SELECT *,json_remove(ov,'$[#-1]') AS pv,CASE WHEN json_array_length(ot)+json_array_length(nt)>96 THEN json_remove(ot,'$[0]') ELSE ot END AS pt FROM arrays),
@@ -31,7 +31,7 @@ export function restoredBucketSQL(ordinary=true,changedIds=null){
   for(let i=0;i<changedIds.length;i+=40)remaining=`json_remove(${remaining},${changedIds.slice(i,i+40).map(id=>`'$."${id}"'`).join(',')})`;
  }
  const vehicleObject=changedIds?`(SELECT json('{'||substr(r,2,length(r)-2)||CASE WHEN length(r)>2 AND length(n)>2 THEN ',' ELSE '' END||substr(n,2,length(n)-2)||'}') FROM assembled)`:'(SELECT json_group_object(id,json(s)) FROM states)';
- return `(WITH old(payload) AS (SELECT coalesce((SELECT payload FROM rt_vehicles WHERE bucket=?1),'{}')),
+ return `(WITH old(payload) AS MATERIALIZED (SELECT coalesce((SELECT jsonb(payload) FROM rt_vehicles WHERE bucket=?1),jsonb('{}'))),
  states AS (SELECT n.key AS id,CASE WHEN json_extract(n.value,'$.activity.outings[0].__history_delta')=1 THEN json_set(n.value,'$.activity.outings[0]',json(${restored})) ELSE n.value END AS s FROM old,json_each(?2,'$.vehicles') n),
  ${changedIds?`assembled(r,n) AS MATERIALIZED (SELECT ${remaining},(SELECT json_group_object(id,json(s)) FROM states) FROM old),`:''}
  document(payload) AS (SELECT json_set(?2,'$.vehicles',json(${vehicleObject})))
