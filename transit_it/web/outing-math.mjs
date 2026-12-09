@@ -1,6 +1,17 @@
 // Shared by collection, the UI and exports so daily allocation uses the same rules.
 const dates=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
-export const localDate=t=>dates.format(new Date(t*1000));
+const dateCache=new Map();
+export function localDate(t){
+ const minute=Math.floor(t/60);let cached=dateCache.get(minute);
+ if(!cached){
+  const first=dates.format(new Date(minute*60000)),last=dates.format(new Date(minute*60000+59999));
+  cached={date:first,stable:first===last};dateCache.set(minute,cached);
+  if(dateCache.size>2048)dateCache.delete(dateCache.keys().next().value);
+ }
+ // Check both ends of the minute, so an unusual timezone transition still uses
+ // the exact timestamp. Common snapshot dates need no repeated ICU formatting.
+ return cached.stable?cached.date:dates.format(new Date(t*1000));
+}
 export const ABSENCE_SECONDS=900,MAX_PAIR_SECONDS=180;
 export function splitDays(start,end){
  const rows=[];let cursor=start;

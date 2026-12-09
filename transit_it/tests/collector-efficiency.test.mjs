@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {routeProgress} from '../web/outing-math.mjs';
+import {routeProgress,localDate} from '../web/outing-math.mjs';
 import {tripBucket} from '../realtime/route-context.mjs';
 import worker,{collect,waitForVehicleCapture} from '../realtime/worker.js';
 import {applyVehicleSnapshot} from '../realtime/vehicles.mjs';
@@ -85,4 +85,11 @@ test('The secondary schedule tolerates a 34-second trigger offset and bounds uns
  assert.equal(await waitForVehicleCapture(env,now,async()=>{}),true);assert.equal(reads,18);
  reads=0;const unavailable={DB:{prepare(){return {async first(){reads++;return null;}};}}};
  assert.equal(await waitForVehicleCapture(unavailable,now,async()=>{}),false);assert.equal(reads,25);
+});
+test('Cached Ottawa dates agree with exact formatting at midnight, fractional seconds and DST boundaries',()=>{
+ const exact=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
+ for(const instant of ['2026-12-09T05:00:00Z','2026-03-08T07:00:00Z','2026-11-01T06:00:00Z','1960-01-01T05:00:00Z']){
+  const t=Date.parse(instant)/1000;
+  for(const delta of [-60,-.001,0,.001,59.999,60])assert.equal(localDate(t+delta),exact.format(new Date((t+delta)*1000)));
+ }
 });

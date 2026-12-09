@@ -1,6 +1,6 @@
 import {updateActivity} from './outings.mjs';
-const formatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
-export const calendarDate=timestamp=>formatter.format(new Date(timestamp*1000));
+import {localDate} from '../web/outing-math.mjs';
+export const calendarDate=localDate;
 export function sourceIsFresh(feed,now){return Boolean(feed&&!feed.error&&!feed.stale&&feed.timestamp>0&&feed.received_at>0&&now-feed.timestamp<=120&&feed.timestamp-now<=30&&now-feed.received_at<=120&&feed.received_at-now<=30);}
 
 // Presence follows publication snapshots, independently of GPS age, trips and service dates.
