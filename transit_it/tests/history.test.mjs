@@ -58,3 +58,12 @@ test('Legacy aggregates survive migration once and history combines retained dat
  const result=retainedOutings({shards:[d],archived:[{vehicle_id:'4001',outing:last(d)},{vehicle_id:'4001',outing:prior}]},'4001');assert.equal(result.outings.length,2);assert.equal(result.outings[1].outing_id,'earlier');
  const trace=await outingTrace(last(d),{});assert.ok(trace.paths.length>0);
 });
+test('Cold route lookups share one bounded budget across static assets and D1 profile reads/writes',async()=>{
+ const {routeContext}=await import('../realtime/route-context.mjs');let calls=0;
+ const records=Array.from({length:30},(_,i)=>({trip_id:'budget-'+i,route_id:'R',start_date:'20261208',relationship:'SCHEDULED'}));
+ const trips=Object.fromEntries(records.map((r,i)=>[r.trip_id,{route_id:'R',service_id:'S',start:0,distance_km:.3,profile:i.toString(16).padStart(24,'0')}]));
+ const schedule={sha256:'d'.repeat(64),hybrid:{path:'/data/budget-history/hybrid/'},calendar:[],exceptions:[{service_id:'S',date:'20261208',exception_type:'1'}]};
+ const budget={remaining:36,readProfile:async()=>{calls++;return null;},saveProfile:async()=>{calls++;},fetch:async url=>{calls++;return Response.json(url.includes('/trips/')?trips:profile);}};
+ for(const r of records)await routeContext(r,schedule,budget);
+ assert.ok(calls<=36);assert.equal(calls,36);
+});

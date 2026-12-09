@@ -23,10 +23,13 @@ export async function routeContext(record,schedule,budget={remaining:36}){
   profile_key='v1:'+schedule.sha256+':'+trip.profile;
   const path=base+'profiles/'+trip.profile+'.json';
   if(cache.has(path))profile=cache.get(path);
-  else{profile=await budget.readProfile?.(profile_key);if(profile)cache.set(path,profile);else profile=await asset(path,budget);}
+  else{
+   if(budget.readProfile&&budget.remaining>0){budget.remaining--;profile=await budget.readProfile(profile_key);}
+   if(profile)cache.set(path,profile);else profile=await asset(path,budget);
+  }
   if(profile&&(!Array.isArray(profile.points)||profile.points.length<2||!Number.isFinite(profile.distance_km)||trip.distance_km==null||Math.abs(profile.distance_km-trip.distance_km)>.05))profile=null;
   const dayKey=profile_key+':'+Math.floor(Date.now()/86400000);
-  if(profile&&budget.saveProfile&&!stored.has(dayKey)){await budget.saveProfile(profile_key,profile);stored.add(dayKey);while(stored.size>1024)stored.delete(stored.values().next().value);}
+  if(profile&&budget.saveProfile&&!stored.has(dayKey)&&budget.remaining>0){budget.remaining--;await budget.saveProfile(profile_key,profile);stored.add(dayKey);while(stored.size>1024)stored.delete(stored.values().next().value);}
   while(cache.size>192)cache.delete(cache.keys().next().value);
  }
  return {key:JSON.stringify([schedule.sha256,date,record.trip_id,trip.start]),trip_id:record.trip_id,service_date:date,route_id:trip.route_id,block_id:trip.block_id,scheduled_km:trip.distance_km,profile_key,profile};
