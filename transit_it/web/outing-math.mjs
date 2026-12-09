@@ -1,0 +1,39 @@
+// Shared by collection, the UI and exports so daily allocation uses the same rules.
+const dates=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
+export const localDate=t=>dates.format(new Date(t*1000));
+export const ABSENCE_SECONDS=900,MAX_PAIR_SECONDS=180;
+export function splitDays(start,end){
+ const rows=[];let cursor=start;
+ while(cursor<end){const date=localDate(cursor);let next=end;
+  if(localDate(end-0.001)!==date){let lo=cursor,hi=Math.min(end,cursor+36*3600);while(hi-lo>0.001){const mid=(lo+hi)/2;if(localDate(mid)===date)lo=mid;else hi=mid;}next=Math.round(hi);}
+  if(next<=cursor)break;rows.push({date,start:cursor,end:next,seconds:next-cursor});cursor=next;
+ }return rows;
+}
+const finite=v=>typeof v==='number'&&Number.isFinite(v);
+export const located=r=>finite(r?.lat)&&finite(r?.lon)&&Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180;
+export function gpsDistance(a,b){
+ const rad=Math.PI/180,da=(b.lat-a.lat)*rad,dl=(b.lon-a.lon)*rad;
+ const h=Math.sin(da/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dl/2)**2;
+ return 6371*2*Math.atan2(Math.sqrt(Math.min(1,h)),Math.sqrt(Math.max(0,1-h)));
+}
+// Sequential matching avoids choosing a later branch of a loop solely because it is nearby.
+export function routeProgress(profile,r,previous=null){
+ if(!located(r)||!profile?.points?.length)return null;
+ const cos=Math.cos(r.lat*Math.PI/180),scale=111194.9266,dt=previous?r.timestamp-previous.timestamp:null;
+ let best=null;const candidates=[];
+ for(let i=1;i<profile.points.length;i++){
+  const a=profile.points[i-1],b=profile.points[i],dx=(b[1]-a[1])*scale*cos,dy=(b[0]-a[0])*scale,l2=dx*dx+dy*dy;if(!l2)continue;
+  const x=(r.lon-a[1])*scale*cos,y=(r.lat-a[0])*scale,u=Math.max(0,Math.min(1,(x*dx+y*dy)/l2));
+  const km=a[2]+u*(b[2]-a[2]);
+  if(previous&&dt>0&&dt<=MAX_PAIR_SECONDS&&(km<previous.km-.05||km>previous.km+dt*.06+.1))continue;
+  const p={km,error:Math.hypot(x-u*dx,y-u*dy)};if(!best||p.error<best.error)best=p;candidates.push(p);
+ }
+ if(!best||best.error>100||candidates.some(p=>p.error<=best.error+15&&Math.abs(p.km-best.km)>.3))return null;
+ return {km:best.km,total:profile.distance_km,timestamp:r.timestamp};
+}
+export function outingTotals(outing,date=''){
+ const span=splitDays(outing.start_at,outing.end_at??outing.last_seen_at).filter(p=>!date||p.date===date).reduce((n,p)=>n+p.seconds,0);
+ const sums={shape_km:0,gps_km:0,revenue_km:0,observed_s:0,revenue_s:0,pairs:0};
+ for(const [day,values] of Object.entries(outing.days||{}))if(!date||day===date)for(const key of Object.keys(sums))sums[key]+=values[key]||0;
+ return {...sums,total_km:sums.shape_km+sums.gps_km,unclassified_km:Math.max(0,sums.shape_km+sums.gps_km-sums.revenue_km),other_s:Math.max(0,sums.observed_s-sums.revenue_s),span_s:span,missing_s:Math.max(0,span-sums.observed_s)};
+}

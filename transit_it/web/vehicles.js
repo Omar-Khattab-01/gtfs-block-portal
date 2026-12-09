@@ -1,13 +1,15 @@
 import {visibility,elapsed} from './vehicle-status.mjs';
+import {OutingReport} from './outings.js';
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const time=s=>s==null?'—':new Date(s*1000).toLocaleString(undefined,{timeZone:'America/Toronto',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const day=s=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s*1000));
 export class VehicleSection{
- constructor(data){this.data=data;this.active=false;this.payload=null;this.offset=0;this.version=0;this.map=null;this.timer=null;this.clock=null;}
+ constructor(data){this.data=data;this.active=false;this.payload=null;this.offset=0;this.version=0;this.map=null;this.timer=null;this.clock=null;this.outings=new OutingReport(()=>this.reportRows(),()=>this.payload);}
  initialize(){
-  for(const id of ['vehicles-state','vehicles-date'])$(id).addEventListener('change',()=>{this.offset=0;this.render();});
-  $('vehicles-search').addEventListener('input',()=>{this.offset=0;this.render();});
-  $('vehicles-clear-date').addEventListener('click',()=>{$('vehicles-date').value='';this.offset=0;this.render();});
+  this.outings.initialize();$('vehicles-date').value=day(Date.now()/1000);
+  for(const id of ['vehicles-state','vehicles-date','vehicles-report'])$(id).addEventListener('change',()=>{this.offset=0;this.outings.offset=0;if(id==='vehicles-date')this.refresh();this.render();});
+  $('vehicles-search').addEventListener('input',()=>{this.offset=0;this.outings.offset=0;this.render();});
+  $('vehicles-clear-date').addEventListener('click',()=>{$('vehicles-date').value='';this.offset=0;this.outings.offset=0;this.refresh();this.render();});
   $('vehicles-previous').addEventListener('click',()=>{this.offset=Math.max(0,this.offset-50);this.render();});
   $('vehicles-next').addEventListener('click',()=>{this.offset+=50;this.render();});
   $('vehicles-export').addEventListener('click',event=>{event.preventDefault();this.export().catch(e=>this.message(e.message));});
@@ -16,9 +18,9 @@ export class VehicleSection{
  setActive(active){this.active=active;clearTimeout(this.timer);clearInterval(this.clock);if(active){this.fitted=false;this.refresh();this.clock=setInterval(()=>this.render(),10000);}else{this.version++;this.map?.remove();this.map=null;}}
  message(text){$('vehicles-message').textContent=text;$('vehicles-message').hidden=!text;}
  async refresh(){
-  if(!this.active)return;const version=++this.version;
+  if(!this.active)return;clearTimeout(this.timer);const version=++this.version,date=$('vehicles-date').value;
   try{
-   const response=await fetch('/api/vehicles',{cache:'no-store'}),payload=await response.json();
+   const response=await fetch('/api/vehicles?date='+encodeURIComponent(date),{cache:'no-store'}),payload=await response.json();
    if(!response.ok||payload.configured!==true)throw Error(payload.error||'Vehicle visibility unavailable');
    if(!this.active||version!==this.version)return;
    this.payload=payload;this.failed=false;this.render();
@@ -28,6 +30,13 @@ export class VehicleSection{
  rows(){
   const now=Math.floor(Date.now()/1000),feed=this.failed?null:this.payload?.meta?.vp;
   return (this.payload?.shards||[]).flatMap(document=>Object.values(document.vehicles||{}).map(state=>({...state,...visibility(state,document.snapshot_at,feed,now)})));
+ }
+ reportRows(){
+  const rows=new Map(this.rows().map(v=>[v.vehicle_id,{...v,activity:{...v.activity,outings:[...(v.activity?.outings||[])]}}]));
+  for(const {vehicle_id,vehicle_label,outing} of this.payload?.archived||[]){
+   if(!rows.has(vehicle_id))rows.set(vehicle_id,{vehicle_id,vehicle_label,status:'unknown',label:'Historical record · current status unknown',last_seen_at:outing.end_at,activity:{outings:[]}});
+   const v=rows.get(vehicle_id);if(!v.activity.outings.some(o=>o.outing_id===outing.outing_id))v.activity.outings.push(outing);
+  }return [...rows.values()];
  }
  selection(){
   const state=$('vehicles-state').value,date=$('vehicles-date').value,search=$('vehicles-search').value.trim().toLowerCase();
@@ -45,6 +54,8 @@ export class VehicleSection{
   $('vehicles-today').textContent=this.payload?all.filter(r=>r.seen_dates.includes(today)).length.toLocaleString():'—';
   $('vehicles-total').textContent=this.payload?all.length.toLocaleString():'—';
   $('vehicles-today-label').textContent=`Seen today · ${today}`;
+  this.outings.render();
+  if(this.payload?.history_limited)this.message('This selection exceeds 5,000 archived outings. Totals and exports are partial. Choose one report date to narrow the selection.');
   if(this.offset>=all.length)this.offset=Math.max(0,Math.floor((all.length-1)/50)*50);
   $('vehicles-results').tBodies[0].innerHTML=all.slice(this.offset,this.offset+50).map((r,i)=>{
    const location=r.last?.lat!=null&&r.last?.lon!=null?`${r.last.lat.toFixed(5)}, ${r.last.lon.toFixed(5)}`:'No coordinates reported';

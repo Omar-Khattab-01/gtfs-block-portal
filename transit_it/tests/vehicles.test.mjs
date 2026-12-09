@@ -49,4 +49,5 @@ test('Vehicle retention keeps seven Ottawa calendar dates and safe identifier ke
 test('Vehicle gateway remains read-only and enforces the approved upstream',async()=>{
  assert.equal((await onRequest({request:new Request('https://portal.test/api/vehicles',{method:'POST'}),env:{}})).status,405);
  const response=await onRequest({request:new Request('https://portal.test/api/vehicles'),env:{LIVE_WORKER_URL:'https://unrelated.test'}});assert.equal(response.status,503);
+ assert.equal((await onRequest({request:new Request('https://portal.test/api/vehicles?date=2026-02-31'),env:{}})).status,400);
 });

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 import app
 from engine import Feed, seconds, number
+from transit_it.hybrid_assets import write_hybrid_assets
 
 STOP_FIELDS = ('stop_sequence', 'stop_id', 'arrival_time', 'departure_time', 'shape_dist_traveled', 'timepoint')
 TRIP_FIELDS = ('trip_id','block_id','service_id','route_id','route_label','route_name','trip_headsign','shape_id',
@@ -133,8 +134,10 @@ def write_snapshot(feed, output, archive=None):
     print('Writing stop coordinates and route shapes', flush=True)
     maps = write_map_assets(archive, data, snapshot, {t.get('shape_id') for t in feed.trips})
     meta = feed.public_meta()
+    print('Writing calibrated route profiles for live mileage', flush=True)
+    hybrid = write_hybrid_assets(data, snapshot, maps, service_index, meta['units'])
     manifest = dict(meta=meta, calendar=feed.meta['calendar'], exceptions=feed.meta['exceptions'],
-                    services=service_index, snapshot=snapshot, generated_at=generated.isoformat(), maps=maps,
+                    services=service_index, snapshot=snapshot, generated_at=generated.isoformat(), maps=maps, hybrid=hybrid,
                     stop_path=f'/data/{snapshot}/stops/', stop_fields=STOP_FIELDS,
                     refresh_schedule=dict(cron='5 0 * * *', timezone='UTC', display='Daily at 00:05 UTC'))
     for source in (ROOT/'web').iterdir():

@@ -26,7 +26,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({'configured':False,'error':'Live connection is not configured in this local preview.'},503)
             date=urllib.parse.parse_qs(parsed.query).get('date',[''])[0]
             try:
-                endpoint='/vehicles' if parsed.path=='/api/vehicles' else '/live?'+urllib.parse.urlencode({'date':date})
+                endpoint=('/vehicles?' if parsed.path=='/api/vehicles' else '/live?')+urllib.parse.urlencode({'date':date})
                 with urllib.request.urlopen(urllib.request.Request(source+endpoint,headers={'User-Agent':'RouteBlockDistance/1.0','Accept':'application/json'}),timeout=20) as response:
                     return self.reply(json.load(response))
             except Exception:

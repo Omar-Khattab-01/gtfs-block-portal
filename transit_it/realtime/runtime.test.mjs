@@ -10,6 +10,7 @@ const {Miniflare,convertV4MiniflareOptions}=await dependency('miniflare');
 const bindings=(await dependency('gtfs-realtime-bindings')).default;
 import {decodeProtobuf} from './protobuf.mjs';
 import {normalizeFeed,shard,instanceKey} from './feed.mjs';
+import {outingTotals,localDate} from '../web/outing-math.mjs';
 const directory=new URL('.',import.meta.url).pathname,sha='a'.repeat(64);
 test('Selective protobuf agrees with published bindings for VP presence, odometer and signed TU delays',()=>{
  const now=Math.floor(Date.now()/1000);
@@ -31,7 +32,7 @@ test('Vehicle visibility persists independently of trip/date assignment and dist
  try{
   const db=await mf.getD1Database('DB','api');await db.exec((await readFile(resolve(directory,'schema.sql'),'utf8')).replaceAll('\n',' '));
   await db.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('collection',?,?)").bind(JSON.stringify({last_check:now}),now).run();
-  const privateWorker=await mf.getWorker('collector'),api=await mf.getWorker('api'),part=Math.floor(shard('BUS')/4);
+  const privateWorker=await mf.getWorker('collector'),api=await mf.getWorker('api'),part=shard('BUS');
   const collect=async()=>{await privateWorker.fetch('https://collector.internal/capture?kind=vp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"schedule_sha256":null}'});return privateWorker.fetch('https://collector.internal/vehicles?partition='+part,{method:'POST'});};
   const read=async()=>{const r=await api.fetch('https://api.test/vehicles');assert.equal(r.status,200);const text=await r.text();assert.ok(!text.includes('fixture-only'));return JSON.parse(text);};
   const vehicle=p=>p.shards.flatMap(d=>Object.values(d.vehicles)).find(v=>v.vehicle_id==='BUS');
@@ -83,7 +84,34 @@ test('Dispatcher continues vehicle capture when the static schedule manifest is 
   const db=await mf.getD1Database('DB','api');await db.exec((await readFile(resolve(directory,'schema.sql'),'utf8')).replaceAll('\n',' '));
   const api=await mf.getWorker('api');await api.fetch('https://api.test/vehicles');
   let collected;for(let n=0;n<100;n++){collected=await db.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(collected)break;await new Promise(resolve=>setTimeout(resolve,30));}
-  assert.ok(collected,'Background dispatcher completed');const status=JSON.parse(collected.payload);assert.match(status.schedule_error,/Vehicle visibility continues/);assert.equal(status.partitions.length,8);
+  assert.ok(collected,'Background dispatcher completed');const status=JSON.parse(collected.payload);assert.match(status.schedule_error,/Vehicle visibility continues/);assert.equal(status.partitions.length,20);
   const p=await (await api.fetch('https://api.test/vehicles')).json();const records=p.shards.flatMap(d=>Object.values(d.vehicles));assert.equal(records.length,1);assert.equal(records[0].vehicle_id,'UNASSIGNED');assert.equal(records[0].present,true);
+ }finally{await mf.dispose();}
+});
+test('Hybrid route assets produce persisted vehicle outing revenue estimates through the real Workers/D1 API',async()=>{
+ const bundle=await build({entryPoints:[resolve(directory,'collector.js')],bundle:true,write:false,format:'esm',target:'es2022'});
+ const collector=bundle.outputFiles[0].text.replace('await fetch(url,','await env.FIXTURES.fetch(url,');
+ const now=Math.floor(Date.now()/1000),date=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());let second=false,absent=false;
+ const doc=()=>({header:{gtfs_realtime_version:'2.0',timestamp:absent?now:now-(second?30:90)},entity:absent?[]:[{id:'v',vehicle:{vehicle:{id:'0042'},trip:{trip_id:'T',route_id:'R',start_date:date.replaceAll('-',''),start_time:'23:50:00'},timestamp:now-(second?30:90),position:{latitude:second?45.0008:45.0002,longitude:-75}}}]});
+ const assets=async request=>Response.json(new URL(request.url).pathname.includes('/trips/')?{T:{route_id:'R',block_id:'01-12',service_id:'S',start:85800,end:87000,distance_km:.3,profile:'c'.repeat(24)}}:{distance_km:.3,points:[[45,-75,0],[45.001,-75,.1],[45.001,-74.998,.3]]});
+ const mf=new Miniflare(convertV4MiniflareOptions({workers:[
+  {name:'collector',modules:[{type:'ESModule',path:resolve(directory,'fixture-hybrid.js'),contents:collector}],modulesRoot:directory,compatibilityDate:'2026-12-01',d1Databases:{DB:'hybrid-runtime'},bindings:{PROD_API_KEY:'fixture-only'},serviceBindings:{FIXTURES:async()=>Response.json(doc()),ROUTE_ASSETS:assets}},
+  {name:'api',modules:[{type:'ESModule',path:resolve(directory,'worker.js'),contents:await readFile(resolve(directory,'worker.js'),'utf8')}],modulesRoot:directory,compatibilityDate:'2026-12-01',d1Databases:{DB:'hybrid-runtime'},serviceBindings:{COLLECTOR:'collector'}}
+ ]}));
+ try{
+  const db=await mf.getD1Database('DB','api');await db.exec((await readFile(resolve(directory,'schema.sql'),'utf8')).replaceAll('\n',' '));
+  await db.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('collection',?,?)").bind(JSON.stringify({last_check:now}),now).run();
+  const c=await mf.getWorker('collector'),api=await mf.getWorker('api'),schedule={sha256:sha,hybrid:{path:'/data/runtime-hybrid/hybrid/'},calendar:[],exceptions:[{service_id:'S',date:date.replaceAll('-',''),exception_type:'1'}]};
+  const collect=async()=>{await c.fetch('https://collector.internal/capture?kind=vp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule_sha256:sha,schedule})});const response=await c.fetch('https://collector.internal/vehicles?partition='+shard('0042'),{method:'POST'});assert.equal(response.status,200);};
+  await collect();second=true;await collect();
+  const response=await api.fetch('https://api.test/vehicles'),body=await response.text();assert.ok(!body.includes('fixture-only'));const p=JSON.parse(body),v=p.shards.flatMap(d=>Object.values(d.vehicles))[0];
+  assert.equal(v.activity.outings.length,1);const o=v.activity.outings[0],t=outingTotals(o);assert.ok(Math.abs(t.shape_km-.06)<.00001);assert.equal(t.gps_km,0);assert.equal(t.revenue_s,60);assert.ok(Math.abs(t.revenue_km-.06)<.00001);assert.equal(Object.values(o.trips)[0].block_id,'01-12');assert.equal(p.meta.vp.schedule,undefined);
+  const stored=JSON.parse((await db.prepare('SELECT payload FROM rt_vehicles WHERE bucket=?').bind(shard('0042')).first()).payload),state=stored.vehicles['0042'];
+  stored.snapshot_at=now-60;state.present=false;state.last_seen_at=now-960;state.activity.healthy_absence_s=840;state.activity.outings[0].start_at=now-1020;state.activity.outings[0].last_seen_at=now-960;
+  await db.prepare('UPDATE rt_vehicles SET payload=? WHERE bucket=?').bind(JSON.stringify(stored),shard('0042')).run();
+  absent=true;await collect();const archived=await (await api.fetch('https://api.test/vehicles?date='+localDate(now-960))).json();
+  assert.equal(archived.archived.length,1);assert.equal(archived.archived[0].outing.end_at,now-960);assert.equal(archived.archived[0].vehicle_id,'0042');
+  assert.equal(archived.shards.flatMap(d=>Object.values(d.vehicles))[0].activity.outings.length,0);assert.equal((await db.prepare('SELECT count(*) AS n FROM rt_outings').first()).n,1);
+  assert.equal((await api.fetch('https://api.test/vehicles?date=2026-02-31')).status,400);
  }finally{await mf.dispose();}
 });
