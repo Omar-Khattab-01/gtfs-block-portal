@@ -3,7 +3,9 @@ import {PortalData} from './data.js';
 import {JourneyMap,mapSection} from './map.js';
 import {segments} from './map-data.mjs';
 import {LiveSection} from './live.js';
+import {VehicleSection} from './vehicles.js';
 const portalData=new PortalData();
+const vehiclesSection=new VehicleSection(portalData);
 const liveSection=new LiveSection(portalData,(id,date)=>{$('date').value=date;showTrip(id);},(id,date)=>{$('date').value=date;showBlock(id);});
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -155,15 +157,20 @@ async function showTrip(id){
 }
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
  view=button.dataset.view;offset=0;currentBlock=null;
- $('workspace').hidden=false;$('live-section').hidden=true;liveSection.setActive(false);
+ $('workspace').hidden=false;$('live-section').hidden=true;$('vehicles-section').hidden=true;liveSection.setActive(false);vehiclesSection.setActive(false);
  document.querySelectorAll('.portal-nav button').forEach(b=>b.classList.toggle('active',b===button));
  const [title,table]=titles[view];$('view-title').textContent=title;$('table-title').textContent=table;
  query();
 }));
 $('live-button').addEventListener('click',()=>{
- $('workspace').hidden=true;$('live-section').hidden=false;
+ $('workspace').hidden=true;$('live-section').hidden=false;$('vehicles-section').hidden=true;vehiclesSection.setActive(false);
  document.querySelectorAll('.portal-nav button').forEach(b=>b.classList.toggle('active',b.id==='live-button'));
  liveSection.setActive(true);
+});
+$('vehicles-button').addEventListener('click',()=>{
+ $('workspace').hidden=true;$('live-section').hidden=true;$('vehicles-section').hidden=false;liveSection.setActive(false);
+ document.querySelectorAll('.portal-nav button').forEach(b=>b.classList.toggle('active',b.id==='vehicles-button'));
+ vehiclesSection.setActive(true);
 });
 for(const id of ['date','route','sort'])$(id).addEventListener('change',()=>{offset=0;currentBlock=null;query();});
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;currentBlock=null;query();},250);});
@@ -173,7 +180,7 @@ document.addEventListener('click',event=>{const b=event.target.closest('[data-bl
 $('detail-dialog').addEventListener('close',()=>{detailRequest++;detailGeneration++;journeyMap?.destroy();journeyMap=null;currentBlock=null;});
 $('export').addEventListener('click',async event=>{event.preventDefault();try{await portalData.export(params());}catch(e){showError(e);}});
 async function initialize(){
- try{const manifest=await portalData.initialize();await loadMeta();liveSection.initialize();$('live-button').disabled=false;
+ try{const manifest=await portalData.initialize();await loadMeta();liveSection.initialize();vehiclesSection.initialize();$('live-button').disabled=false;$('vehicles-button').disabled=false;
  const retrieved=manifest.meta.source.retrieved_at||manifest.generated_at;
  $('snapshot-updated').textContent=`Retrieved ${new Date(retrieved).toLocaleString(undefined,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'})} UTC`;
  }catch(e){showError(e);$('snapshot-updated').textContent='Feed snapshot not available';}

@@ -96,7 +96,7 @@ The source checked on December 8, 2026 provided coordinates but no usable odomet
 
 **Route progress estimate** projects a fresh position onto the scheduled shape, calibrated to cumulative stop distances. Positions beyond 150 meters from the shape and ambiguous repeated alignments remain unavailable. **Schedule by now** interpolates scheduled cumulative stop distances on the service clock, including 24+ hours. Predicted delay/cancellation comes from TripUpdates and remains separate from measured progress. No observation means unknown. Positions older than two minutes are not shown as live, and source errors/staleness are displayed. No history exists before collection started (December 8, 2026, about 20:17 America/Toronto).
 
-History retains seven service dates. Six private subrequests per minute split capture and merge CPU across Workers Free invocations. Sixteen bucket rows per service date keep history writes bounded (roughly 23,040 state writes/day at continuous full updates, plus metadata/locks); quotas are shared with the account and should be checked as usage grows. Individual history rows are bounded below D1's 2 MB row limit. The implementation never upgrades the account automatically.
+Trip history retains seven service dates. Capture and merge work is split across Workers Free invocations. Sixteen bucket rows per service date keep trip history writes bounded (roughly 23,040 state writes/day at continuous full updates, plus vehicle state, metadata and locks); quotas are shared with the account and should be checked as usage grows. See the vehicle visibility section below for combined collection usage. Individual history rows are bounded below D1's 2 MB row limit. The implementation never upgrades the account automatically.
 
 ### Deployment and local live preview
 
@@ -109,3 +109,17 @@ LIVE_WORKER_URL=https://route-block-live.okhattabom.workers.dev python3 transit_
 ```
 
 The normal preview without this environment variable shows an honest disconnected state. Runtime tests use synthetic protobuf feeds with the official GTFS-RT bindings and actual local Workers/D1 simulation. Pure tests cover field presence, GPS continuity and discontinuities, odometers, date/feed/instance joins, 24+ clocks, ambiguous map projection, forecasts, and the read-only Pages proxy. No source GTFS ZIP is changed.
+
+## Vehicle feed visibility
+
+The **Vehicle activity** tab records presence by stable GTFS-RT vehicle ID, independently of trip, block, schedule version, or service-date assignment. Reported vehicle labels are displayed when supplied, with feed IDs retained separately. Records with no vehicle ID cannot be tracked. Counts are distinct reported vehicles, not verified fleet utilization or a count of vehicles outside a garage.
+
+Every successful, fresh full VehiclePositions snapshot updates one of sixteen `rt_vehicles` bucket documents. A missing vehicle becomes **Not in latest feed** and retains its last observed location, last snapshot containing it, and first snapshot missing it. The displayed timer measures time since the last snapshot containing it. A reappearance clears the absence flag without inventing an outing boundary. Trips, routes, blocks and midnight changes do not split vehicle identity. The last seven Ottawa calendar dates on which each ID appeared support distinct daily counts and a date filter; the default shows all tracked vehicles, including those last seen yesterday.
+
+Presence in a feed is separate from position freshness. A vehicle can be **In latest feed** with an old GPS measurement. Blue map markers require a fresh position; grey markers show historical last reported locations. Failed/stale source feeds, failed browser requests and incompletely merged snapshots show **Status unknown**, never a manufactured fleet-wide disappearance. A missing vehicle may suggest a garage return, but the portal neither confirms a depot return nor closes an outing from feed disappearance.
+
+The read-only `/api/vehicles` Pages endpoint proxies the existing collector API. Vehicle tracking starts with this feature's deployment; previous trip aggregates do not reconstruct vehicle visibility history. Stable vehicle records remain across midnight, retain at most seven observed-date labels, and expire after seven calendar dates without a sighting. A missing schedule manifest pauses trip joins while feed capture and vehicle visibility continue.
+
+Collection now makes ten private capture/merge subrequests per minute, with at most sixteen additional vehicle bucket writes per source snapshot. Combined trip and vehicle state writes are bounded around 46,080/day before metadata/locks and account-shared usage, within the dedicated design's D1 Free write allowance. Credentials and source GTFS archives are unchanged.
+
+Vehicle tests cover absent/unassigned trips, deduplicated IDs, repeated snapshots, disappearance and reappearance, stale GPS, failed/regressing feeds, incomplete merges, overnight identity, calendar-day counts, retention, safe identifier keys, read-only access, and actual Workers/D1 persistence.

@@ -20,13 +20,14 @@ class Handler(SimpleHTTPRequestHandler):
         body=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     def do_GET(self):
         parsed=urllib.parse.urlparse(self.path)
-        if parsed.path=='/api/live':
+        if parsed.path in ('/api/live','/api/vehicles'):
             source=os.environ.get('LIVE_WORKER_URL','')
             if source!='https://route-block-live.okhattabom.workers.dev':
                 return self.reply({'configured':False,'error':'Live connection is not configured in this local preview.'},503)
             date=urllib.parse.parse_qs(parsed.query).get('date',[''])[0]
             try:
-                with urllib.request.urlopen(urllib.request.Request(source+'/live?'+urllib.parse.urlencode({'date':date}),headers={'User-Agent':'RouteBlockDistance/1.0','Accept':'application/json'}),timeout=20) as response:
+                endpoint='/vehicles' if parsed.path=='/api/vehicles' else '/live?'+urllib.parse.urlencode({'date':date})
+                with urllib.request.urlopen(urllib.request.Request(source+endpoint,headers={'User-Agent':'RouteBlockDistance/1.0','Accept':'application/json'}),timeout=20) as response:
                     return self.reply(json.load(response))
             except Exception:
                 return self.reply({'error':'Live observations are temporarily unavailable'},503)

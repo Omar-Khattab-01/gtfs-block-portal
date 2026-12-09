@@ -10,7 +10,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header"><div class="brand-lockup"><a href="/" class="brand" aria-label="Route and Block Distance home">Route &amp; Block Distance<span>.</span></a><div class="agency-name">OC Transpo</div></div></header>
 <div class="layout"><main id="main" tabindex="-1">
-<nav class="portal-nav" aria-label="Distance views"><button class="active" data-view="blocks">Scheduled blocks</button><button data-view="trips">Scheduled trips</button><button data-view="unassigned">Scheduled unassigned trips</button><button id="live-button" disabled>Live comparison</button></nav>
+<nav class="portal-nav" aria-label="Distance views"><button class="active" data-view="blocks">Scheduled blocks</button><button data-view="trips">Scheduled trips</button><button data-view="unassigned">Scheduled unassigned trips</button><button id="live-button" disabled>Live comparison</button><button id="vehicles-button" disabled>Vehicle activity</button></nav>
 <div class="content">
 <div id="error" class="notice error" role="alert" hidden></div>
 <section id="workspace">
@@ -56,7 +56,28 @@
 <aside class="time-legend" aria-label="Live comparison legend"><strong>What the live figures mean</strong><dl><div><dt>Observed GPS estimate</dt><dd>Sums straight lines between consecutive vehicle positions, at most 3 minutes apart, on the same trip and vehicle. Small GPS jitter and implausible jumps are excluded. It can miss bends, detours, or periods without reports.</dd></div><div><dt>Route progress estimate</dt><dd>Places the latest GPS report on the scheduled shape and estimates its share of scheduled trip distance. Ambiguous or off-route positions remain unavailable. Predicted delays are forecasts, not actual completed times.</dd></div></dl><p>No observation means unknown, not cancelled or completed. Tracking starts when this collector is connected; earlier service cannot be reconstructed. A blue marker is a current vehicle location. Schedule and observations must use the same feed version and service date.</p></aside>
 <section class="live-map-panel"><h2>Live vehicles</h2><p class="muted" id="live-map-count">No current vehicle locations</p><div id="live-map" class="journey-map" aria-label="Live vehicle map"></div></section>
 <section class="results-panel"><div class="results-heading"><div><h2>Scheduled versus observed</h2><span id="live-count" class="muted"></span></div><a id="live-export" class="button" href="#">Export live comparison</a></div><div class="table-wrap"><table id="live-results"><thead></thead><tbody></tbody></table></div><div class="pagination"><span id="live-page">No records</span><div><button id="live-previous" class="button small" disabled>Previous</button><button id="live-next" class="button small" disabled>Next</button></div></div></section>
-</section><footer>Scheduled service distance · Excludes vehicle movements absent from the schedule.</footer>
+</section>
+<section id="vehicles-section" hidden aria-labelledby="vehicles-title">
+<section class="page-heading"><div><p class="source-context">OC Transpo · Vehicle visibility · GTFS Realtime</p><h1 id="vehicles-title">Vehicle activity</h1></div></section>
+<div class="feed-strip"><span id="vehicles-updated">Connecting to vehicle observations…</span><span id="vehicles-coverage"></span></div>
+<div id="vehicles-message" class="notice" role="status" hidden></div>
+<section class="filter-panel vehicle-filters" aria-label="Vehicle visibility filters">
+<div class="field"><label for="vehicles-state">Feed visibility</label><select id="vehicles-state"><option value="all">All tracked vehicles</option><option value="present">In latest feed</option><option value="absent">Not in latest feed</option><option value="unknown">Status unknown</option></select></div>
+<div class="field"><label for="vehicles-date">Seen on date (optional)</label><div class="date-filter"><input id="vehicles-date" type="date"><button id="vehicles-clear-date" class="button small">All dates</button></div></div>
+<div class="field search-field"><label for="vehicles-search">Find vehicle, route ID or trip</label><input id="vehicles-search" type="search" placeholder="Vehicle number or identifier…"></div>
+</section>
+<p class="scope-note">Vehicles stay tracked across trip and block changes and overnight. Dates and times use Ottawa local time. Counts cover reported vehicle IDs, including vehicles without a trip assignment.</p>
+<section class="metrics live-metrics" aria-label="Vehicle visibility totals">
+<article class="metric"><div class="metric-label">In latest feed</div><div class="metric-value" id="vehicles-present">—</div><div class="metric-note">Present in the latest successful snapshot</div></article>
+<article class="metric"><div class="metric-label">Not in latest feed</div><div class="metric-value" id="vehicles-absent">—</div><div class="metric-note">Previously seen; absent from the latest snapshot</div></article>
+<article class="metric"><div class="metric-label" id="vehicles-today-label">Seen today</div><div class="metric-value" id="vehicles-today">—</div><div class="metric-note">Distinct vehicles, counted once per calendar day</div></article>
+<article class="metric"><div class="metric-label">Vehicles in selection</div><div class="metric-value" id="vehicles-total">—</div><div class="metric-note">Visibility history covers the last 7 dates</div></article>
+</section>
+<aside class="time-legend vehicle-legend" aria-label="Vehicle visibility legend"><strong>Reading vehicle visibility</strong><p><strong>Not in latest feed</strong> may be an indicator of a garage return, a break, a reporting gap or loss of connection. It does not confirm a return or end an outing. <strong>Time since last seen</strong> runs from the last feed snapshot containing that vehicle; it is not a measured garage-arrival time. During a stale or failed feed, presence becomes <strong>Status unknown</strong>.</p><p>Blue map points are fresh reported positions. Grey points are last known locations, not current locations. A vehicle can remain in the feed while its GPS position is stale. Reported vehicle labels are shown where available; otherwise the feed ID is used. Export fields ending in <code>_s</code> contain seconds.</p></aside>
+<section class="live-map-panel"><h2>Last reported vehicle locations</h2><div id="vehicles-map" class="journey-map" aria-label="Vehicle visibility map"></div></section>
+<section class="results-panel"><div class="results-heading"><div><h2>Feed visibility by vehicle</h2><span id="vehicles-count" class="muted"></span></div><a id="vehicles-export" class="button" href="#">Export vehicles</a></div><div class="table-wrap"><table id="vehicles-results"><thead><tr><th scope="col">Vehicle</th><th scope="col">Feed visibility</th><th scope="col">First tracked</th><th scope="col">Last seen in feed</th><th scope="col" class="numeric">Time since last seen</th><th scope="col">Last GPS position</th><th scope="col">Last route / trip</th></tr></thead><tbody></tbody></table></div><div class="pagination"><span id="vehicles-page">No records</span><div><button id="vehicles-previous" class="button small" disabled>Previous</button><button id="vehicles-next" class="button small" disabled>Next</button></div></div></section>
+</section>
+<footer>Scheduled service distance · Excludes vehicle movements absent from the schedule.</footer>
 </div></main></div>
 <dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-top"><div><div class="eyebrow" id="detail-kicker">SERVICE DETAIL</div><h2 id="detail-title">Detail</h2></div><button class="close-button" data-close aria-label="Close details">×</button></div><div id="detail-content"></div></dialog>
 </body></html>

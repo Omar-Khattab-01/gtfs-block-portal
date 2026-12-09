@@ -3,7 +3,7 @@
 // and skipped, including extensions; no generated decoder or dynamic code generation is needed.
 const header={1:['gtfsRealtimeVersion','s'],2:['incrementality','u'],3:['timestamp','u']};
 const trip={1:['tripId','s'],2:['startTime','s'],3:['startDate','s'],4:['scheduleRelationship','u'],5:['routeId','s']};
-const descriptor={1:['id','s']};
+const descriptor={1:['id','s'],2:['label','s']};
 const position={1:['latitude','f'],2:['longitude','f'],3:['bearing','f'],4:['odometer','d'],5:['speed','f']};
 const vehicle={1:['trip',trip],2:['position',position],3:['currentStopSequence','u'],4:['currentStatus','u'],5:['timestamp','u'],7:['stopId','s'],8:['vehicle',descriptor]};
 const event={1:['delay','i'],2:['time','u']};

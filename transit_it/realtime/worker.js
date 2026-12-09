@@ -5,16 +5,19 @@ async function collect(env,now){
  if(!env.DB||!env.COLLECTOR)return;
  const lock=await env.DB.prepare('UPDATE rt_lock SET until_at=? WHERE id=1 AND until_at<? RETURNING id').bind(now+55,now).first();if(!lock)return;
  try{
-  const manifestResponse=await fetch('https://route-block-distance.pages.dev/data/manifest.json',{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
-  if(!manifestResponse.ok)throw Error('Schedule manifest unavailable');
-  const manifest=await manifestResponse.json(),schedule_sha256=manifest.meta?.sha256;
-  if(!/^[a-f0-9]{64}$/.test(schedule_sha256||''))throw Error('Schedule fingerprint unavailable');
+  let schedule_sha256=null,schedule_error=null;
+  try{
+   const manifestResponse=await fetch('https://route-block-distance.pages.dev/data/manifest.json',{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
+   if(!manifestResponse.ok)throw Error();
+   const manifest=await manifestResponse.json();if(!/^[a-f0-9]{64}$/.test(manifest.meta?.sha256||''))throw Error();
+   schedule_sha256=manifest.meta.sha256;
+  }catch{schedule_error='Schedule manifest unavailable; trip joins paused. Vehicle visibility continues.';}
   const results=[];
   for(const kind of ['vp','tu']){const r=await env.COLLECTOR.fetch('https://collector.internal/capture?kind='+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule_sha256})});results.push(await r.json());}
-  const merged=await Promise.all([0,1,2,3].map(async partition=>{
-   const r=await env.COLLECTOR.fetch('https://collector.internal/merge?partition='+partition,{method:'POST'});if(!r.ok)throw Error('History update failed');return r.json();
-  }));
-  const status={last_check:now,first_check:now,feeds:results,partitions:merged};
+  const merged=await Promise.all(['merge','vehicles'].flatMap(path=>[0,1,2,3].map(async partition=>{
+   const r=await env.COLLECTOR.fetch('https://collector.internal/'+path+'?partition='+partition,{method:'POST'});if(!r.ok)throw Error('History update failed');return {...await r.json(),kind:path};
+  })));
+  const status={last_check:now,first_check:now,feeds:results,partitions:merged,schedule_error};
   const previous=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(previous)status.first_check=JSON.parse(previous.payload).first_check;
   await env.DB.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('collection',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify(status),now).run();
   // Retain seven service days; each day uses at most 16 rows rather than one write per vehicle.
@@ -27,8 +30,16 @@ export default {
  async scheduled(event,env,ctx){await collect(env,Math.floor(event.scheduledTime/1000));},
  async fetch(request,env,ctx){
   if(request.method!=='GET')return json({error:'Method not allowed'},405);
-  const u=new URL(request.url);if(u.pathname!=='/live')return json({service:'Route and Block Distance live observations',poll_seconds:60});
+  const u=new URL(request.url);if(!['/live','/vehicles'].includes(u.pathname))return json({service:'Route and Block Distance live observations',poll_seconds:60});
   if(!env.DB)return json({error:'Live tracking is not connected yet',configured:false},503);
+  if(u.pathname==='/vehicles'){
+   try{
+    const [state,metadata]=await Promise.all([env.DB.prepare('SELECT payload FROM rt_vehicles ORDER BY bucket').all(),env.DB.prepare("SELECT id,payload FROM rt_meta WHERE id IN ('feed:vp','vehicle_tracking','collection')").all()]);
+    const meta={};for(const r of metadata.results){const data=JSON.parse(r.payload);if(r.id==='feed:vp'){const {records,...rest}=data;meta.vp={...rest,count:records.length,unidentified:records.filter(r=>!r.vehicle_id).length};}else meta[r.id]=data;}
+    if(ctx&&(!meta.collection?.last_check||Math.floor(Date.now()/1000)-meta.collection.last_check>65))ctx.waitUntil(collect(env,Math.floor(Date.now()/1000)).catch(()=>{}));
+    return new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}});
+   }catch{return json({error:'Vehicle visibility is temporarily unavailable'},503);}
+  }
   const date=u.searchParams.get('date')||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   if(!validDate(date))return json({error:'Choose a valid service date'},400);
   try{

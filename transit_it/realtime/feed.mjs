@@ -23,7 +23,7 @@ export function normalizeFeed(doc,kind,now=Math.floor(Date.now()/1000)){
   const item=field(entity,kind==='vp'?'vehicle':'trip_update');if(!item)continue;
   const t=field(item,'trip'),v=field(item,'vehicle');
   const r={trip_id:text(field(t,'trip_id')),start_date:text(field(t,'start_date')),start_time:text(field(t,'start_time')),route_id:text(field(t,'route_id')),
-   relationship:relationship(field(t,'schedule_relationship')),vehicle_id:text(field(v,'id')),timestamp:epoch(field(item,'timestamp'))};
+   relationship:relationship(field(t,'schedule_relationship')),vehicle_id:text(field(v,'id')),vehicle_label:text(field(v,'label')),timestamp:epoch(field(item,'timestamp'))};
   if(kind==='vp'){
    const p=field(item,'position'),lat=numeric(field(p,'latitude')),lon=numeric(field(p,'longitude'));
    r.lat=lat!=null&&Math.abs(lat)<=90?lat:null;r.lon=lon!=null&&Math.abs(lon)<=180?lon:null;

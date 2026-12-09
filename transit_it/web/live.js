@@ -78,7 +78,7 @@ export class LiveSection{
   const latest=this.payload?.meta?.collection?.last_check;
   if(this.payload){$('live-updated').textContent=latest?`Last check ${time(latest)} · refreshes every minute`:'Waiting for the first collection';
    const began=this.payload.meta?.collection?.first_check;$('live-coverage').textContent=began?`Collection started ${time(began)}`:'Collection has not started';
-   const notes=[];if(!this.payload.meta?.collection)notes.push('Waiting for the first live observation.');
+   const notes=[];if(this.payload.meta?.collection?.schedule_error)notes.push(this.payload.meta.collection.schedule_error);if(!this.payload.meta?.collection)notes.push('Waiting for the first live observation.');
    for(const kind of ['vp','tu']){const f=this.payload.meta?.[kind];if(f?.error)notes.push((kind==='vp'?'Vehicle positions: ':'Trip predictions: ')+f.error);else if(f?.timestamp&&Math.floor(Date.now()/1000)-f.timestamp>120)notes.push((kind==='vp'?'Vehicle positions':'Trip predictions')+' are stale.');}
    if(this.mismatched)notes.push(`${this.mismatched} observations refer to a different static feed version and are excluded. Reload if the schedule has changed.`);
    if(this.unmatched)notes.push(`${this.unmatched} observed instances could not be matched to this date’s scheduled trips.`);

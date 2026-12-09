@@ -1,5 +1,6 @@
 import {decodeProtobuf} from './protobuf.mjs';
 import {normalizeFeed,serviceDate,instanceKey,shard,mergeObservation} from './feed.mjs';
+import {applyVehicleSnapshot,sourceIsFresh} from './vehicles.mjs';
 const URLs={vp:'https://nextrip-public-api.azure-api.net/octranspo/gtfs-rt-vp/beta/v1/VehiclePositions',tu:'https://nextrip-public-api.azure-api.net/octranspo/gtfs-rt-tp/beta/v1/TripUpdates'};
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 const day=timestamp=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(timestamp*1000));
@@ -33,7 +34,7 @@ async function capture(env,kind,now,scheduleHash){
 }
 async function merge(env,partition,now){
  const feedRows=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id IN ('feed:vp','feed:tu')").all();
- const feeds=feedRows.results.map(r=>JSON.parse(r.payload)).filter(f=>!f.error&&!f.stale&&now-f.received_at<=120&&now-f.timestamp<=120);
+ const feeds=feedRows.results.map(r=>JSON.parse(r.payload)).filter(f=>sourceIsFresh(f,now)&&/^[a-f0-9]{64}$/.test(f.schedule_sha256||''));
  const selected=[],earliest=day(now-2*86400),latest=day(now+86400);
  for(const f of feeds)for(const source of f.records){
   const r={...source,schedule_sha256:f.schedule_sha256};
@@ -66,15 +67,34 @@ async function merge(env,partition,now){
  if(statements.length)await env.DB.batch(statements);
  return {ok:true,partition,buckets:statements.length};
 }
+async function mergeVehicles(env,partition,now){
+ const row=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='feed:vp'").first();
+ const feed=row?JSON.parse(row.payload):null;
+ if(!sourceIsFresh(feed,now))return {ok:true,partition,buckets:0,unavailable:true};
+ const buckets=[partition*4,partition*4+1,partition*4+2,partition*4+3];
+ const existing=await env.DB.prepare('SELECT bucket,payload FROM rt_vehicles WHERE bucket IN (?,?,?,?)').bind(...buckets).all();
+ const documents=new Map(existing.results.map(r=>[r.bucket,JSON.parse(r.payload)])),statements=[];
+ for(const bucket of buckets){
+  const records=feed.records.filter(r=>r.vehicle_id&&shard(r.vehicle_id)===bucket);
+  const result=applyVehicleSnapshot(documents.get(bucket),records,feed,now);if(!result.changed)continue;
+  const payload=JSON.stringify(result.document);if(new TextEncoder().encode(payload).length>1800000)throw Error('Vehicle history shard is full');
+  statements.push(env.DB.prepare('INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at').bind(bucket,payload,now));
+ }
+ if(statements.length)await env.DB.batch(statements);
+ // Idempotent metadata records when this feature started; never backfill from trip aggregates.
+ await env.DB.prepare("INSERT OR IGNORE INTO rt_meta(id,payload,updated_at) VALUES ('vehicle_tracking',?,?)").bind(JSON.stringify({started_at:now}),now).run();
+ return {ok:true,partition,buckets:statements.length};
+}
 export default {
  async fetch(request,env){
   if(!env.DB)return json({error:'History database is not configured'},503);
   if(request.method!=='POST')return json({error:'Private collector'},405);
   const u=new URL(request.url),now=Math.floor(Date.now()/1000);
   try{
-   if(u.pathname==='/capture'&&['vp','tu'].includes(u.searchParams.get('kind'))){const body=await request.json();if(!/^[a-f0-9]{64}$/.test(body.schedule_sha256||''))return json({error:'Schedule version required'},400);return json(await capture(env,u.searchParams.get('kind'),now,body.schedule_sha256));}
+   if(u.pathname==='/capture'&&['vp','tu'].includes(u.searchParams.get('kind'))){const body=await request.json();if(body.schedule_sha256!=null&&!/^[a-f0-9]{64}$/.test(body.schedule_sha256))return json({error:'Invalid schedule version'},400);return json(await capture(env,u.searchParams.get('kind'),now,body.schedule_sha256??null));}
    const part=Number(u.searchParams.get('partition'));
    if(u.pathname==='/merge'&&Number.isInteger(part)&&part>=0&&part<4)return json(await merge(env,part,now));
+   if(u.pathname==='/vehicles'&&Number.isInteger(part)&&part>=0&&part<4)return json(await mergeVehicles(env,part,now));
    return json({error:'Not found'},404);
   }catch{return json({error:'Realtime collection failed; previous observations retained'},503);}
  }
