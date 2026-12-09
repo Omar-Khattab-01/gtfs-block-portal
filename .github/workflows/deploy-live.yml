@@ -1,0 +1,47 @@
+name: Deploy live comparison collector
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: route-block-live-deployment
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_LIVE_DEPLOY_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 668eb8abbb62b01b8fb73c7efae82408
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Prepare the dedicated free-tier history database
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
+          if not token:raise SystemExit('Configure the scoped CLOUDFLARE_LIVE_DEPLOY_TOKEN repository secret.')
+          base='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CLOUDFLARE_ACCOUNT_ID']+'/d1/database'
+          def call(url,body=None):
+              request=urllib.request.Request(url,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              with urllib.request.urlopen(request,timeout=30) as response:result=json.load(response)
+              if not result.get('success'):raise SystemExit('Cloudflare database setup failed.')
+              return result['result']
+          entries=call(base+'?per_page=100')
+          found=next((d for d in entries if d['name']=='route-block-live-history'),None)
+          database=found or call(base,{'name':'route-block-live-history'})
+          for name in ['wrangler.jsonc','collector.wrangler.jsonc']:
+              p=pathlib.Path('transit_it/realtime')/name
+              config=json.loads(p.read_text())
+              config['d1_databases']=[{'binding':'DB','database_name':'route-block-live-history','database_id':database['uuid']}]
+              p.write_text(json.dumps(config,indent=2)+'\n')
+          print('Dedicated history database: '+database['uuid'])
+          PY
+      - name: Apply schema and deploy the private collector and read-only API
+        run: |
+          npx --yes wrangler@4.151.0 d1 execute route-block-live-history --remote --config transit_it/realtime/wrangler.jsonc --file transit_it/realtime/schema.sql --yes
+          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/collector.wrangler.jsonc
+          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/wrangler.jsonc

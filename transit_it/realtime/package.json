@@ -1,0 +1,16 @@
+{
+  "name": "route-block-live-runtime-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test runtime.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261207.1",
+    "gtfs-realtime-bindings": "1.1.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

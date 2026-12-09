@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS rt_state (
+  service_date TEXT NOT NULL,
+  bucket INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(service_date,bucket)
+);
+CREATE TABLE IF NOT EXISTS rt_meta (id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS rt_lock (id INTEGER PRIMARY KEY,until_at INTEGER NOT NULL);
+INSERT OR IGNORE INTO rt_lock VALUES (1,0);

@@ -1,0 +1,6 @@
+{
+ "name":"route-block-live","main":"worker.js","account_id":"668eb8abbb62b01b8fb73c7efae82408",
+ "compatibility_date":"2026-12-01","observability":{"enabled":true},"workers_dev":true,
+ "services":[{"binding":"COLLECTOR","service":"route-block-live-collector"}],
+ "triggers":{"crons":["* * * * *"]}
+}
