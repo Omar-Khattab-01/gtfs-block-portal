@@ -1,6 +1,6 @@
 import {activeServices} from '../web/analytics.mjs';
 import {serviceDate} from './feed.mjs';
-const cache=new Map(),active=new Map();
+const cache=new Map(),active=new Map(),stored=new Set();
 export function tripBucket(value){let h=2166136261;for(let i=0;i<value.length;i++)h=Math.imul(h^value.charCodeAt(i),16777619);return ((h>>>0)%256).toString(16).padStart(2,'0');}
 async function asset(path,budget){
  if(cache.has(path)){const value=cache.get(path);cache.delete(path);cache.set(path,value);return value;}
@@ -18,8 +18,16 @@ export async function routeContext(record,schedule,budget={remaining:36}){
  const index=await asset(base+'trips/'+tripBucket(record.trip_id)+'.json',budget),trip=index?.[record.trip_id];
  if(!trip||trip.frequency_template||!active.get(key).has(trip.service_id)||record.route_id&&record.route_id!==trip.route_id)return null;
  if(record.start_time){const m=/^(\d{1,3}):([0-5]\d):([0-5]\d)$/.exec(record.start_time);if(!m||Number(m[1])*3600+Number(m[2])*60+Number(m[3])!==trip.start)return null;}
- let profile=null;
- if(/^[a-f0-9]{24}$/.test(trip.profile||''))profile=await asset(base+'profiles/'+trip.profile+'.json',budget);
- if(profile&&(!Array.isArray(profile.points)||profile.points.length<2||!Number.isFinite(profile.distance_km)||trip.distance_km==null||Math.abs(profile.distance_km-trip.distance_km)>.05))profile=null;
- return {key:JSON.stringify([schedule.sha256,date,record.trip_id,trip.start]),trip_id:record.trip_id,service_date:date,route_id:trip.route_id,block_id:trip.block_id,scheduled_km:trip.distance_km,profile};
+ let profile=null,profile_key=null;
+ if(/^[a-f0-9]{24}$/.test(trip.profile||'')){
+  profile_key='v1:'+schedule.sha256+':'+trip.profile;
+  const path=base+'profiles/'+trip.profile+'.json';
+  if(cache.has(path))profile=cache.get(path);
+  else{profile=await budget.readProfile?.(profile_key);if(profile)cache.set(path,profile);else profile=await asset(path,budget);}
+  if(profile&&(!Array.isArray(profile.points)||profile.points.length<2||!Number.isFinite(profile.distance_km)||trip.distance_km==null||Math.abs(profile.distance_km-trip.distance_km)>.05))profile=null;
+  const dayKey=profile_key+':'+Math.floor(Date.now()/86400000);
+  if(profile&&budget.saveProfile&&!stored.has(dayKey)){await budget.saveProfile(profile_key,profile);stored.add(dayKey);while(stored.size>1024)stored.delete(stored.values().next().value);}
+  while(cache.size>192)cache.delete(cache.keys().next().value);
+ }
+ return {key:JSON.stringify([schedule.sha256,date,record.trip_id,trip.start]),trip_id:record.trip_id,service_date:date,route_id:trip.route_id,block_id:trip.block_id,scheduled_km:trip.distance_km,profile_key,profile};
 }

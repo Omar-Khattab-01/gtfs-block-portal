@@ -1,1 +1,1 @@
-{"version":1,"include":["/api/refresh","/api/live","/api/vehicles"],"exclude":[]}
+{"version":1,"include":["/api/refresh","/api/live","/api/vehicles","/api/route-profile"],"exclude":[]}

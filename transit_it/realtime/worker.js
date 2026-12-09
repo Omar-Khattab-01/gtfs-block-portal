@@ -28,22 +28,47 @@ async function collect(env,now){
   const cutoff=new Date(Date.parse(today+'T12:00:00Z')-6*86400000).toISOString().slice(0,10);
   await env.DB.prepare('DELETE FROM rt_state WHERE service_date<?').bind(cutoff).run();
   await env.DB.prepare('DELETE FROM rt_outings WHERE end_date<?').bind(cutoff).run();
+  await env.DB.prepare('DELETE FROM rt_profiles WHERE updated_at<?').bind(now-8*86400).run();
  }finally{await env.DB.prepare('UPDATE rt_lock SET until_at=0 WHERE id=1').run();}
 }
 export default {
  async scheduled(event,env,ctx){await collect(env,Math.floor(event.scheduledTime/1000));},
  async fetch(request,env,ctx){
   if(request.method!=='GET')return json({error:'Method not allowed'},405);
-  const u=new URL(request.url);if(!['/live','/vehicles'].includes(u.pathname))return json({service:'Route and Block Distance live observations',poll_seconds:60});
+  const u=new URL(request.url);if(!['/live','/vehicles','/profile'].includes(u.pathname))return json({service:'Route and Block Distance live observations',poll_seconds:60});
   if(!env.DB)return json({error:'Live tracking is not connected yet',configured:false},503);
+  if(u.pathname==='/profile'){
+   const id=u.searchParams.get('id')||'';if(!/^v1:[a-f0-9]{64}:[a-f0-9]{24}$/.test(id))return json({error:'Invalid route profile'},400);
+   try{
+    const row=await env.DB.prepare('SELECT payload FROM rt_profiles WHERE id=?').bind(id).first();
+    if(row)return new Response(row.payload,{headers:{...headers,'Cache-Control':'public, max-age=86400'}});
+    // Legacy samples can use today's geometry only when its exact feed fingerprint matches.
+    const manifestResponse=await fetch('https://route-block-distance.pages.dev/data/manifest.json',{redirect:'manual',signal:AbortSignal.timeout(5000)});if(!manifestResponse.ok)return json({error:'Route geometry unavailable'},404);
+    const manifest=await manifestResponse.json(),[,sha,profile]=id.split(':'),base=manifest.hybrid?.path;
+    if(manifest.meta?.sha256!==sha||!/^\/data\/[A-Za-z0-9-]+\/hybrid\/$/.test(base||''))return json({error:'Historical geometry was not retained'},404);
+    const response=await fetch('https://route-block-distance.pages.dev'+base+'profiles/'+profile+'.json',{redirect:'manual',signal:AbortSignal.timeout(5000)});
+    if(!response.ok)return json({error:'Route geometry unavailable'},404);
+    return new Response(response.body,{headers:{...headers,'Cache-Control':'public, max-age=86400'}});
+   }catch{return json({error:'Route geometry unavailable'},503);}
+  }
   if(u.pathname==='/vehicles'){
    const date=u.searchParams.get('date')||'';if(date&&!validDate(date))return json({error:'Choose a valid report date'},400);
+   const vehicle=u.searchParams.get('vehicle')||'',cursor=u.searchParams.get('cursor')||'';let boundary=null;
+   if(vehicle.length>200||/[\x00-\x1f]/.test(vehicle))return json({error:'Invalid vehicle ID'},400);
+   if(cursor){try{boundary=JSON.parse(cursor);if(!Array.isArray(boundary)||boundary.length!==2||!validDate(boundary[0])||typeof boundary[1]!=='string'||boundary[1].length>400)throw Error();}catch{return json({error:'Invalid history cursor'},400);}}
    try{
-    const archiveQuery=date?env.DB.prepare('SELECT payload FROM rt_outings WHERE start_date<=? AND end_date>=? ORDER BY end_date DESC,outing_id DESC LIMIT 5001').bind(date,date):env.DB.prepare('SELECT payload FROM rt_outings ORDER BY end_date DESC,outing_id DESC LIMIT 5001');
-    const [state,metadata,archive]=await Promise.all([env.DB.prepare('SELECT payload FROM rt_vehicles ORDER BY bucket').all(),env.DB.prepare("SELECT id,payload FROM rt_meta WHERE id IN ('feed:vp','vehicle_tracking','outing_tracking','collection')").all(),archiveQuery.all()]);
+    const clauses=[],args=[];
+    if(date){clauses.push('start_date<=? AND end_date>=?');args.push(date,date);}
+    if(vehicle){clauses.push('vehicle_id=?');args.push(vehicle);}
+    if(boundary){clauses.push('(end_date<? OR (end_date=? AND outing_id<?))');args.push(boundary[0],boundary[0],boundary[1]);}
+    const archiveQuery=env.DB.prepare('SELECT payload,end_date,outing_id FROM rt_outings'+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY end_date DESC,outing_id DESC LIMIT 501').bind(...args);
+    let stateQuery=env.DB.prepare('SELECT payload FROM rt_vehicles ORDER BY bucket');
+    if(vehicle){let h=2166136261;for(let i=0;i<vehicle.length;i++)h=Math.imul(h^vehicle.charCodeAt(i),16777619);stateQuery=env.DB.prepare('SELECT payload FROM rt_vehicles WHERE bucket=?').bind((h>>>0)%16);}
+    const [state,metadata,archive]=await Promise.all([cursor?{results:[]}:stateQuery.all(),cursor?{results:[]}:env.DB.prepare("SELECT id,payload FROM rt_meta WHERE id IN ('feed:vp','vehicle_tracking','outing_tracking','collection')").all(),archiveQuery.all()]);
     const meta={};for(const r of metadata.results){const data=JSON.parse(r.payload);if(r.id==='feed:vp'){const {records,schedule,...rest}=data;meta.vp={...rest,count:records.length,unidentified:records.filter(r=>!r.vehicle_id).length};}else meta[r.id]=data;}
-    if(ctx&&(!meta.collection?.last_check||Math.floor(Date.now()/1000)-meta.collection.last_check>65))ctx.waitUntil(collect(env,Math.floor(Date.now()/1000)).catch(()=>{}));
-    return new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"history_limited":'+(archive.results.length>5000)+',"report_date":'+JSON.stringify(date)+',"archived":['+archive.results.slice(0,5000).map(row=>row.payload).join(',')+'],"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}});
+    if(!cursor&&ctx&&(!meta.collection?.last_check||Math.floor(Date.now()/1000)-meta.collection.last_check>65))ctx.waitUntil(collect(env,Math.floor(Date.now()/1000)).catch(()=>{}));
+    const last=archive.results[499],next=archive.results.length>500?JSON.stringify([last.end_date,last.outing_id]):null;
+    return new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"history_limited":false,"next_cursor":'+JSON.stringify(next)+',"report_date":'+JSON.stringify(date)+',"archived":['+archive.results.slice(0,500).map(row=>row.payload).join(',')+'],"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}});
    }catch{return json({error:'Vehicle visibility is temporarily unavailable'},503);}
   }
   const date=u.searchParams.get('date')||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());

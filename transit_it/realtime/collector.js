@@ -82,7 +82,9 @@ async function mergeVehicles(env,partition,now){
   const latest=new Map();for(const r of feed.records)if(r.vehicle_id&&shard(r.vehicle_id)===bucket&&(!latest.has(r.vehicle_id)||(r.timestamp||0)>(latest.get(r.vehicle_id).timestamp||0)))latest.set(r.vehicle_id,r);
   const records=[...latest.values()];
   const previous=documents.get(bucket);if(previous?.snapshot_at>=feed.timestamp)continue;
-  const contexts=new Map(),budget={remaining:36,fetch:env.ROUTE_ASSETS?env.ROUTE_ASSETS.fetch.bind(env.ROUTE_ASSETS):fetch};
+  const contexts=new Map(),budget={remaining:36,fetch:env.ROUTE_ASSETS?env.ROUTE_ASSETS.fetch.bind(env.ROUTE_ASSETS):fetch,
+   readProfile:async id=>{const row=await env.DB.prepare('SELECT payload FROM rt_profiles WHERE id=?').bind(id).first();return row?JSON.parse(row.payload):null;},
+   saveProfile:async(id,profile)=>{await env.DB.prepare('INSERT INTO rt_profiles(id,payload,updated_at) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at WHERE rt_profiles.updated_at<?').bind(id,JSON.stringify(profile),now,Math.floor(now/86400)*86400).run();}};
   for(const r of records){if(r.timestamp>0&&now-r.timestamp<=120&&r.timestamp-now<=30){const context=await routeContext(r,feed.schedule,budget);if(context)contexts.set(r.vehicle_id,context);}}
   const result=applyVehicleSnapshot(previous,records,feed,now,contexts);if(!result.changed)continue;
   // Closed summaries are written once, atomically with removing them from the active bucket.

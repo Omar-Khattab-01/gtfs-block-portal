@@ -1,13 +1,14 @@
 import {ABSENCE_SECONDS,MAX_PAIR_SECONDS,located,gpsDistance,routeProgress,localDate,splitDays} from '../web/outing-math.mjs';
+import {visitFor,updateVisit,visitKey} from './trip-history.mjs';
 const fresh=(r,feed)=>located(r)&&r.timestamp>0&&r.timestamp<=feed.timestamp&&feed.received_at-r.timestamp<=120;
 const emptyDay=()=>({shape_km:0,gps_km:0,revenue_km:0,observed_s:0,revenue_s:0,pairs:0});
-function copyOuting(o){return {...o,days:Object.fromEntries(Object.entries(o.days).map(([k,v])=>[k,{...v}])),trips:{...o.trips},breakdown:Object.fromEntries(Object.entries(o.breakdown).map(([k,v])=>[k,{...v}])),trail:[...o.trail],gaps:[...o.gaps]};}
+function copyOuting(o){return {...o,days:Object.fromEntries(Object.entries(o.days).map(([k,v])=>[k,{...v}])),trips:{...o.trips},breakdown:Object.fromEntries(Object.entries(o.breakdown).map(([k,v])=>[k,{...v}])),trail:[...o.trail],gaps:[...o.gaps],visits:o.visits?.map(v=>({...v,paths:v.paths.map(p=>({...p,...(p.points?{points:[...p.points]}:{})}))}))};}
 function addGap(o,a,b,reason){o.gap_count++;o.gaps.push({start:a,end:b,reason});if(o.gaps.length>24){o.gaps.shift();o.gap_details_truncated=true;}}
 function addPair(o,old,r,context,progress){
  const dt=r.timestamp-old.timestamp,chord=gpsDistance(old,r);
  if(dt>MAX_PAIR_SECONDS||o.block_next_interval||chord*1000/dt>60){
   addGap(o,old.timestamp,r.timestamp,o.block_next_interval?'Feed continuity uncertain':dt>MAX_PAIR_SECONDS?'More than 3 minutes between GPS measurements':'Implausible GPS jump');
-  o.block_next_interval=false;return 'gap';
+  o.block_next_interval=false;return {method:'gap',km:0,seconds:0,revenue:false};
  }
  let method='gps',km=chord>=.015?chord:0,revenue=false;
  if(context?.key&&old.progress?.key===context.key&&progress){
@@ -28,7 +29,7 @@ function addPair(o,old,r,context,progress){
   const b=o.breakdown[key]??={trip_id:context?.trip_id||r.trip_id||'',route_id:context?.route_id||r.route_id||'',block_id:context?.block_id||'',method,revenue,km:0,seconds:0};
   b.km+=km;b.seconds+=dt;
  }else o.detail_truncated=true;
- return method;
+ return {method,km,seconds:dt,revenue};
 }
 export function updateActivity(state,record,feed,previousSnapshot,context=null,cutoff=''){
  const prior=state.activity;
@@ -56,20 +57,24 @@ export function updateActivity(state,record,feed,previousSnapshot,context=null,c
    const old=activity.last_observation,previous=context&&old?.progress?.key===context.key?old.progress:null;
    const progress=context?.profile?routeProgress(context.profile,record,previous):null;
    if(progress&&previous&&progress.km<previous.km&&previous.km-progress.km<=.03)progress.km=previous.km;
-   let method='start';if(old)method=addPair(open,old,record,context,progress);
+   const visit=visitFor(open,record,context);
+   const result=old?addPair(open,old,record,context,progress):{method:'start',km:0,seconds:0,revenue:false};
+   const method=result.method;updateVisit(visit,old,record,result,context,progress);
    if(context){
     if(open.trips[context.key]||Object.keys(open.trips).length<128)open.trips[context.key]={trip_id:context.trip_id,service_date:context.service_date,route_id:context.route_id,block_id:context.block_id,distance_km:context.scheduled_km};else open.detail_truncated=true;
    }
    const point={lat:record.lat,lon:record.lon,timestamp:record.timestamp};open.last_position=point;
    if(!old&&record.timestamp<open.start_at){open.start_at=record.timestamp;if(!open.start_position)open.start_position=point;}
    if(!open.start_position)open.start_location_missing=true;
-   open.trail.push([record.timestamp,record.lat,record.lon,method]);if(open.trail.length>96){open.trail.shift();open.trail_truncated=true;}
-   activity.last_observation={...point,progress:progress?{...progress,key:context.key}:null};
+   const trace=old&&['shape','gps'].includes(method)?{from:[old.timestamp,old.lat,old.lon],...(method==='shape'?{profile_key:context?.profile_key,from_km:old.progress.km,to_km:progress.km}:{})}:null;
+   open.trail.push([record.timestamp,record.lat,record.lon,method,trace]);if(open.trail.length>96){open.trail.shift();open.trail_truncated=true;}
+   activity.last_observation={...point,visit_key:visitKey(record),progress:progress?{...progress,key:context.key}:null};
    // A resumed feed starts a new measurement baseline; never bridge the outage.
    open.block_next_interval=false;
   }
  }
  activity.outings=activity.outings.filter(o=>!cutoff||localDate(o.end_at??o.last_seen_at)>=cutoff);
+ for(const outing of activity.outings)if(outing.end_at)for(const visit of outing.visits||[])if(!visit.end_at){visit.end_at=visit.last_at;visit.end_reason='Outing ended after inferred absence';}
  if(activity.outings.length>64){activity.outings=activity.outings.slice(-64);activity.history_truncated=true;}
  return activity;
 }

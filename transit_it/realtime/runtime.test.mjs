@@ -106,6 +106,12 @@ test('Hybrid route assets produce persisted vehicle outing revenue estimates thr
   await collect();second=true;await collect();
   const response=await api.fetch('https://api.test/vehicles'),body=await response.text();assert.ok(!body.includes('fixture-only'));const p=JSON.parse(body),v=p.shards.flatMap(d=>Object.values(d.vehicles))[0];
   assert.equal(v.activity.outings.length,1);const o=v.activity.outings[0],t=outingTotals(o);assert.ok(Math.abs(t.shape_km-.06)<.00001);assert.equal(t.gps_km,0);assert.equal(t.revenue_s,60);assert.ok(Math.abs(t.revenue_km-.06)<.00001);assert.equal(Object.values(o.trips)[0].block_id,'01-12');assert.equal(p.meta.vp.schedule,undefined);
+  assert.equal(o.visits.length,1);assert.equal(o.visits[0].paths.length,1);assert.ok(Math.abs(o.visits[0].last_progress_km-.08)<.00001);
+  const profileId='v1:'+sha+':'+ 'c'.repeat(24),profileResponse=await api.fetch('https://api.test/profile?id='+profileId);
+  assert.equal(profileResponse.status,200);assert.equal((await profileResponse.json()).distance_km,.3);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM rt_profiles').first()).n,1);
+  assert.equal((await api.fetch('https://api.test/profile?id=bad')).status,400);
+  assert.equal((await api.fetch('https://api.test/profile?id='+profileId,{method:'POST'})).status,405);
   const stored=JSON.parse((await db.prepare('SELECT payload FROM rt_vehicles WHERE bucket=?').bind(shard('0042')).first()).payload),state=stored.vehicles['0042'];
   stored.snapshot_at=now-60;state.present=false;state.last_seen_at=now-960;state.activity.healthy_absence_s=840;state.activity.outings[0].start_at=now-1020;state.activity.outings[0].last_seen_at=now-960;
   await db.prepare('UPDATE rt_vehicles SET payload=? WHERE bucket=?').bind(JSON.stringify(stored),shard('0042')).run();
@@ -113,5 +119,13 @@ test('Hybrid route assets produce persisted vehicle outing revenue estimates thr
   assert.equal(archived.archived.length,1);assert.equal(archived.archived[0].outing.end_at,now-960);assert.equal(archived.archived[0].vehicle_id,'0042');
   assert.equal(archived.shards.flatMap(d=>Object.values(d.vehicles))[0].activity.outings.length,0);assert.equal((await db.prepare('SELECT count(*) AS n FROM rt_outings').first()).n,1);
   assert.equal((await api.fetch('https://api.test/vehicles?date=2026-02-31')).status,400);
+  const inserts=Array.from({length:501},(_,i)=>db.prepare('INSERT INTO rt_outings(outing_id,vehicle_id,start_date,end_date,payload) VALUES (?,?,?,?,?)').bind('page'+String(i).padStart(4,'0'),'4001',date,date,JSON.stringify({vehicle_id:'4001',outing:{outing_id:'page'+String(i).padStart(4,'0')}})));
+  for(let offset=0;offset<inserts.length;offset+=50)await db.batch(inserts.slice(offset,offset+50));
+  const page1=await (await api.fetch('https://api.test/vehicles?vehicle=4001')).json();assert.equal(page1.archived.length,500);assert.ok(page1.next_cursor);
+  const page2=await (await api.fetch('https://api.test/vehicles?vehicle=4001&cursor='+encodeURIComponent(page1.next_cursor))).json();assert.equal(page2.archived.length,1);assert.equal(page2.next_cursor,null);assert.equal(page2.shards.length,0);
+  assert.equal(new Set([...page1.archived,...page2.archived].map(r=>r.outing.outing_id)).size,501);
+  assert.equal((await (await api.fetch('https://api.test/vehicles?vehicle=0042')).json()).archived.length,1);
+  assert.equal((await api.fetch('https://api.test/vehicles?cursor=bad')).status,400);
+
  }finally{await mf.dispose();}
 });

@@ -20,13 +20,15 @@ class Handler(SimpleHTTPRequestHandler):
         body=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     def do_GET(self):
         parsed=urllib.parse.urlparse(self.path)
-        if parsed.path in ('/api/live','/api/vehicles'):
+        if parsed.path in ('/api/live','/api/vehicles','/api/route-profile'):
             source=os.environ.get('LIVE_WORKER_URL','')
             if source!='https://route-block-live.okhattabom.workers.dev':
                 return self.reply({'configured':False,'error':'Live connection is not configured in this local preview.'},503)
             date=urllib.parse.parse_qs(parsed.query).get('date',[''])[0]
             try:
-                endpoint=('/vehicles?' if parsed.path=='/api/vehicles' else '/live?')+urllib.parse.urlencode({'date':date})
+                incoming=urllib.parse.parse_qs(parsed.query)
+                keys=['id'] if parsed.path=='/api/route-profile' else ['date','vehicle','cursor'] if parsed.path=='/api/vehicles' else ['date']
+                endpoint={'/api/live':'/live?','/api/vehicles':'/vehicles?','/api/route-profile':'/profile?'}[parsed.path]+urllib.parse.urlencode({key:incoming[key][0] for key in keys if key in incoming})
                 with urllib.request.urlopen(urllib.request.Request(source+endpoint,headers={'User-Agent':'RouteBlockDistance/1.0','Accept':'application/json'}),timeout=20) as response:
                     return self.reply(json.load(response))
             except Exception:
