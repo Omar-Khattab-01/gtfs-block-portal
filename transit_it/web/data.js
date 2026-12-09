@@ -1,4 +1,4 @@
-import {activeServices,orderedTrips,blockSummary,queryTrips,csvText} from './analytics.mjs';
+import {activeServices,orderedTrips,blockSummary,queryTrips} from './analytics.mjs';
 async function getJSON(path,gzip=false){
  const r=await fetch(path,{cache:gzip?'force-cache':'no-store'});if(!r.ok)throw Error(`Unable to load feed data (${r.status}). Try reloading the portal.`);
  if(!gzip)return r.json();
@@ -6,7 +6,7 @@ async function getJSON(path,gzip=false){
  return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
 }
 export class PortalData{
- constructor(){this.manifest=null;this.services=new Map();this.details=new Map();this.byId=new Map();}
+ constructor(){this.manifest=null;this.services=new Map();this.details=new Map();this.byId=new Map();this.mapStops=null;this.shapeGroups=new Map();}
  async initialize(){this.manifest=await getJSON('/data/manifest.json');return this.manifest;}
  async day(date){
   const active=activeServices(this.manifest.calendar,this.manifest.exceptions,date);
@@ -31,15 +31,33 @@ export class PortalData{
   }
   if(u.pathname==='/api/trip'){
    const trip=this.byId.get(p.id);if(!trip)throw Error('Trip is not active in the selected service view.');
-   const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p.id))),bucket=(hash[0]%128).toString(16).padStart(2,'0');
-   if(!this.details.has(bucket))this.details.set(bucket,getJSON(`${this.manifest.stop_path}${bucket}.json.gz`,true));
-   let group;try{group=await this.details.get(bucket);}catch(e){this.details.delete(bucket);throw e;}
-   const rows=(group[p.id]||[]).map(values=>Object.fromEntries(this.manifest.stop_fields.map((f,i)=>[f,values[i]])));
-   // Bound the large drilldown cache; one shard is sufficient for each click.
-   for(const key of this.details.keys())if(key!==bucket)this.details.delete(key);
+   const rows=await this.stopTimes(p.id);
    return {trip,stop_times:rows};
   }
   throw Error('Unsupported data request');
+ }
+
+ async stopTimes(id){
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id))),bucket=(hash[0]%128).toString(16).padStart(2,'0');
+  if(!this.details.has(bucket))this.details.set(bucket,getJSON(`${this.manifest.stop_path}${bucket}.json.gz`,true));
+  let group;try{group=await this.details.get(bucket);}catch(e){this.details.delete(bucket);throw e;}
+  // Cache a bounded set of shared shards for block drilldowns and quick trip switching.
+  while(this.details.size>24)this.details.delete(this.details.keys().next().value);
+  return (group[id]||[]).map(values=>Object.fromEntries(this.manifest.stop_fields.map((f,i)=>[f,values[i]])));
+ }
+ async mapTrip(trip,stopTimes=null){
+  const maps=this.manifest.maps;
+  if(!maps)throw Error('Map coordinates are not available in this snapshot.');
+  if(!this.mapStops)this.mapStops=getJSON(maps.stops,true).catch(e=>{this.mapStops=null;throw e;});
+  const [stops,rows]=await Promise.all([this.mapStops,stopTimes||this.stopTimes(trip.trip_id)]);
+  let shape=[];
+  if(trip.shape_id){
+   const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(trip.shape_id))),bucket=(hash[0]%maps.shape_buckets).toString(16).padStart(2,'0');
+   if(!this.shapeGroups.has(bucket))this.shapeGroups.set(bucket,getJSON(`${maps.shapes}${bucket}.json.gz`,true));
+   try{shape=(await this.shapeGroups.get(bucket))[trip.shape_id]||[];}catch(e){this.shapeGroups.delete(bucket);throw e;}
+  }
+  while(this.shapeGroups.size>16)this.shapeGroups.delete(this.shapeGroups.keys().next().value);
+  return {trip,shape,stops:rows.map(row=>({...row,stop_name:stops[row.stop_id]?.[0]||row.stop_id,stop_lat:stops[row.stop_id]?.[1]??null,stop_lon:stops[row.stop_id]?.[2]??null}))};
  }
  async export(params){
   const p=new URLSearchParams(params);p.set('limit','0');
@@ -47,7 +65,8 @@ export class PortalData{
   const fields=view==='blocks'?['block_id','routes','trips','distance_km','distance_missing','running_s','duration_missing','span_s','gaps_s','overlap_s','start','end','service_ids']:
    ['trip_id','block_id','service_id','route_id','route_label','trip_headsign','first_stop_name','last_stop_name','distance_km','raw_distance','duration_s','start','end','stop_count'];
   const rows=result.rows.map(row=>({...row,service_date:result.date,distance_units_assumption:this.manifest.meta.units,feed_sha256:this.manifest.meta.sha256}));
-  const text=csvText(rows,['service_date','distance_units_assumption','feed_sha256',...fields]);
-  const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=`route-block-distance-${view}-${result.date}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const {excelBytes}=await import('./export.mjs');
+  const bytes=excelBytes(rows,['service_date','distance_units_assumption','feed_sha256',...fields]);
+  const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`route-block-distance-${view}-${result.date}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
 }

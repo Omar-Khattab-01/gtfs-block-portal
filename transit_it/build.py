@@ -2,6 +2,10 @@
 """Build the Cloudflare portal from a freshly fetched official OC Transpo feed."""
 from __future__ import annotations
 import argparse
+import csv
+import io
+import math
+import zipfile
 import datetime as dt
 import gzip
 import hashlib
@@ -29,7 +33,56 @@ def bucket(trip_id):
     return hashlib.sha256(trip_id.encode()).digest()[0] % 128
 
 
-def write_snapshot(feed, output):
+def write_map_assets(archive, data, snapshot, trip_shapes):
+    """Read source coordinates without altering the ZIP or deriving trip distances."""
+    if archive is None:
+        return None
+    def coordinate(value, limit):
+        try:
+            value = float(value)
+            return value if math.isfinite(value) and abs(value) <= limit else None
+        except (ValueError, TypeError):
+            return None
+    stops, shapes, invalid = {}, {}, set()
+    with zipfile.ZipFile(archive) as z:
+        def records(name):
+            if name not in z.namelist():
+                return
+            with z.open(name) as f:
+                yield from csv.DictReader(io.TextIOWrapper(f, encoding='utf-8-sig', newline=''))
+        for row in records('stops.txt'):
+            stops[row['stop_id']] = [row.get('stop_name', row['stop_id']),
+                coordinate(row.get('stop_lat'), 90), coordinate(row.get('stop_lon'), 180)]
+        for row in records('shapes.txt'):
+            shape_id = row.get('shape_id')
+            if shape_id not in trip_shapes:
+                continue
+            lat, lon = coordinate(row.get('shape_pt_lat'), 90), coordinate(row.get('shape_pt_lon'), 180)
+            try:
+                seq = int(row['shape_pt_sequence'])
+                if seq < 0 or lat is None or lon is None:
+                    raise ValueError()
+            except (ValueError, KeyError):
+                invalid.add(shape_id)
+                continue
+            shapes.setdefault(shape_id, []).append((seq, lat, lon))
+    groups = [{} for _ in range(64)]
+    for shape_id, points in shapes.items():
+        points.sort()
+        if shape_id in invalid or len(points)<2 or len({p[0] for p in points})!=len(points):
+            continue
+        groups[bucket(shape_id)%64][shape_id] = [[p[1],p[2]] for p in points]
+    (data/'shapes').mkdir()
+    for i, group in enumerate(groups):
+        with gzip.open(data/'shapes'/f'{i:02x}.json.gz', 'wt', encoding='utf-8') as f:
+            f.write(compact(group))
+    with gzip.open(data/'map-stops.json.gz', 'wt', encoding='utf-8') as f:
+        f.write(compact(stops))
+    return dict(stops=f'/data/{snapshot}/map-stops.json.gz', shapes=f'/data/{snapshot}/shapes/',
+                shape_buckets=64, stop_fields=['stop_name','stop_lat','stop_lon'])
+
+
+def write_snapshot(feed, output, archive=None):
     """Write derived assets only; never rewrite, extract or repackage the source ZIP."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -68,9 +121,11 @@ def write_snapshot(feed, output):
         for writer in writers: writer.write('}')
     finally:
         for writer in writers: writer.close()
+    print('Writing stop coordinates and route shapes', flush=True)
+    maps = write_map_assets(archive, data, snapshot, {t.get('shape_id') for t in feed.trips})
     meta = feed.public_meta()
     manifest = dict(meta=meta, calendar=feed.meta['calendar'], exceptions=feed.meta['exceptions'],
-                    services=service_index, snapshot=snapshot, generated_at=generated.isoformat(),
+                    services=service_index, snapshot=snapshot, generated_at=generated.isoformat(), maps=maps,
                     stop_path=f'/data/{snapshot}/stops/', stop_fields=STOP_FIELDS,
                     refresh_schedule=dict(cron='5 0 * * *', timezone='UTC', display='Daily at 00:05 UTC'))
     for source in (ROOT/'web').iterdir():
@@ -102,6 +157,6 @@ def main():
     print(f'Fetching official feed: {app.OFFICIAL}',flush=True)
     archive=app.download()
     feed=app.load(archive,'meters',lambda message:print(message,flush=True))
-    write_snapshot(feed,args.output)
+    write_snapshot(feed,args.output,archive)
 
 if __name__=='__main__':main()

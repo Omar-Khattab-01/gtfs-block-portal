@@ -7,7 +7,6 @@ import mimetypes
 from pathlib import Path
 import subprocess
 import sys
-import urllib.parse
 
 ROOT=Path(__file__).resolve().parent
 mimetypes.add_type('text/javascript','.mjs')
@@ -17,6 +16,9 @@ class Handler(SimpleHTTPRequestHandler):
         body=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     def end_headers(self):
         if self.path.startswith('/data/manifest.json'):self.send_header('Cache-Control','no-store')
+        policy=next(line.strip().split(': ',1)[1] for line in (ROOT/'web'/'_headers').read_text().splitlines() if line.strip().startswith('Content-Security-Policy:'))
+        self.send_header('Content-Security-Policy',policy)
+        self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
         self.send_header('X-Content-Type-Options','nosniff');super().end_headers()
     def do_POST(self):
         return self.reply({'error':'Not available'},410)

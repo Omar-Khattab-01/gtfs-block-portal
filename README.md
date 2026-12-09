@@ -2,6 +2,8 @@
 
 **Route & Block Distance** matches the CIS Tools Portal's white/charcoal/red theme and is hosted as a separate Cloudflare Pages Free project at [Route & Block Distance](https://transit-it-portal.pages.dev). It always fetches OC Transpo's official live GTFS during builds, uses a native Cloudflare Cron Trigger for daily refresh at 00:05 UTC. The site shows retrieval time and calendar coverage alongside the distance and duration tables. Visitors cannot request feed refreshes.
 
+Block and trip details include OpenStreetMap views with stop markers and schedule distances. Excel exports preserve block and trip IDs as text.
+
 See **[Deployment and preview instructions](transit_it/README.md)**. Local preview: `python3 transit_it/build.py`, then `python3 transit_it/preview.py` at **http://127.0.0.1:8770**.
 
 ## Original standalone Python portal

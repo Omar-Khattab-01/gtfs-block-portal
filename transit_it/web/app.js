@@ -1,5 +1,7 @@
 'use strict';
 import {PortalData} from './data.js';
+import {JourneyMap,mapSection} from './map.js';
+import {segments} from './map-data.mjs';
 const portalData=new PortalData();
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -8,6 +10,7 @@ const km = n => n == null ? 'Unavailable' : num(n,2);
 const clock = n => n == null ? '—' : `${String(Math.floor(n/3600)).padStart(2,'0')}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`;
 const duration = n => n == null ? 'Unavailable' : `${num(Math.floor(n/3600))}h ${String(Math.floor(n/60)%60).padStart(2,'0')}m${n%60 ? ` ${n%60}s` : ''}`;
 let view='blocks', offset=0, meta=null, result=null, queryVersion=0, currentBlock=null;
+let journeyMap=null,detailGeneration=0,detailRequest=0;
 const LIMIT=75;
 const titles={blocks:['Vehicle blocks','Block overview'],trips:['Individual trips','Trip overview'],unassigned:['Unassigned trips','Trips without a block']};
 async function api(path){return portalData.request(path);}
@@ -79,11 +82,30 @@ function render(data){
  $('previous').disabled=offset===0;$('next').disabled=offset+LIMIT>=data.total;
  $('export').href='#';
 }
-function openDetail(title,kicker,content){$('detail-title').textContent=title;$('detail-kicker').textContent=kicker;$('detail-content').innerHTML=content;document.querySelectorAll('.timeline-segment').forEach(el=>{el.style.left=el.dataset.left+'%';el.style.width=el.dataset.width+'%';});if(!$('detail-dialog').open)$('detail-dialog').showModal();}
+function openDetail(title,kicker,content){detailGeneration++;journeyMap?.destroy();journeyMap=null;$('detail-title').textContent=title;$('detail-kicker').textContent=kicker;$('detail-content').innerHTML=content;document.querySelectorAll('.timeline-segment').forEach(el=>{el.style.left=el.dataset.left+'%';el.style.width=el.dataset.width+'%';});if(!$('detail-dialog').open)$('detail-dialog').showModal();}
+async function loadDetailMap(trips,stopTimes=null){
+ const generation=detailGeneration,entries=new Array(trips.length);let next=0;
+ async function worker(){
+  while(next<trips.length){if(generation!==detailGeneration)return;const i=next++;try{entries[i]=await portalData.mapTrip(trips[i],stopTimes);}catch{entries[i]=null;}}
+ }
+ await Promise.all(Array.from({length:Math.min(4,trips.length)},worker));
+ if(generation!==detailGeneration||!$('detail-dialog').open)return;
+ const available=entries.filter(Boolean);
+ if(!available.length){$('map-status').textContent='Map locations could not load. Distance and time details remain available.';return;}
+ try{
+  journeyMap=new JourneyMap(available,meta.units,entries.length-available.length,id=>showTrip(id));
+  if(trips.length===1)available[0].stops.forEach((stop,i)=>{
+   const name=document.querySelector(`[data-stop-name="${i}"]`),location=document.querySelector(`[data-stop-location="${i}"]`);
+   if(name)name.textContent=stop.stop_name;
+   if(location)location.textContent=stop.stop_lat==null||stop.stop_lon==null?'Coordinates unavailable':`${stop.stop_lat.toFixed(6)}, ${stop.stop_lon.toFixed(6)}`;
+  });
+ }catch(e){console.error('Map display failed',e);$('map-status').textContent='Map could not be displayed. Distance and time details remain available.';}
+}
 function stats(items){return `<div class="detail-grid">${items.map(([label,value])=>`<div class="detail-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('')}</div>`;}
 async function showBlock(id){
+ const request=++detailRequest;
  try{
- const data=await api(`/api/block?${new URLSearchParams({id,date:$('date').value})}`);currentBlock=id;
+ const data=await api(`/api/block?${new URLSearchParams({id,date:$('date').value})}`);if(request!==detailRequest)return;currentBlock=id;
  const s=data.summary;
  let note=[];
  if(s.distance_missing)note.push(`Distance is partial: ${s.distance_missing} trip distances unavailable.`);
@@ -93,22 +115,26 @@ async function showBlock(id){
  openDetail(`Block ${id}`,`SERVICE DATE ${$('date').value}`,`
  <p>${tags(s.routes)} <span class="muted">${s.trips} trips · Services ${esc(s.service_ids.join(', '))}</span></p>
  ${stats([['Scheduled distance',`${km(s.distance_km)} km${s.distance_missing?' · partial':''}`],['Trip running time',duration(s.running_s)],['Block elapsed span',duration(s.span_s)],['Gaps between trips',duration(s.gaps_s)]])}
- ${note.length?`<div class="notice">${esc(note.join(' '))}</div>`:''}${timeline}
+ ${note.length?`<div class="notice">${esc(note.join(' '))}</div>`:''}${mapSection()}${timeline}
  <h3>Trip sequence</h3><div class="table-wrap"><table><thead><tr><th>Trip / route</th><th>From / to</th><th>Departure / arrival</th><th>Distance · km</th><th>Duration</th><th>Gap before</th></tr></thead><tbody>${data.trips.map((t,i)=>{
  const previous=data.trips[i-1];let gap=previous&&previous.duration_s!=null&&t.duration_s!=null?t.start-previous.end:null;
  return `<tr><td>${tripLink(t)}<span class="cell-secondary">Route ${esc(t.route_label)}</span></td><td>${esc(t.first_stop_name)}<span class="cell-secondary">${esc(t.last_stop_name)}</span></td><td class="code">${clock(t.start)}<span class="cell-secondary code">${clock(t.end)}</span></td><td class="numeric">${km(t.distance_km)}</td><td>${duration(t.duration_s)}</td><td>${gap==null?'—':gap<0?`Overlap ${duration(-gap)}`:duration(gap)}</td></tr>`;
  }).join('')}</tbody></table></div><p class="muted">Block running time sums trips. Elapsed span runs from first departure to latest arrival. Gaps do not establish deadhead distance.</p>`);
+ loadDetailMap(data.trips);
  }catch(e){showError(e);}
 }
 async function showTrip(id){
+ const request=++detailRequest;
  try{
- const {trip:t,stop_times:rows}=await api(`/api/trip?${new URLSearchParams({id})}`);
- const first=rows[0],last=rows.at(-1);
+ const {trip:t,stop_times:rows}=await api(`/api/trip?${new URLSearchParams({id})}`);if(request!==detailRequest)return;
+ const first=rows[0],last=rows.at(-1),deltas=segments(rows,meta.units,t.distance_km);
  openDetail(`Trip ${id}`,`ROUTE ${t.route_label} · ${t.trip_headsign||t.route_name||'SCHEDULED TRIP'}`,`
  ${currentBlock?`<button class="back-link" data-block="${esc(currentBlock)}">Back to block ${esc(currentBlock)}</button>`:''}
  ${stats([['Scheduled distance',`${km(t.distance_km)} km`],['Trip duration',duration(t.duration_s)],['First departure',clock(t.start)],['Last arrival',clock(t.end)]])}
+ ${mapSection()}
  <dl class="metadata"><dt>Block ID</dt><dd>${t.block_id?`<button class="record-link" data-block="${esc(t.block_id)}">${esc(t.block_id)}</button>`:'Unassigned'}</dd><dt>Service ID</dt><dd class="code">${esc(t.service_id)}</dd><dt>Shape ID</dt><dd class="code">${esc(t.shape_id||'Not supplied')}</dd><dt>Distance calculation</dt><dd>${esc(last?.shape_dist_traveled??'missing')} − ${esc(first?.shape_dist_traveled??'missing')} = ${t.raw_distance==null?'unavailable':num(t.raw_distance,3)} raw units. ${esc(meta.units)} assumed.${t.distance_km!=null?` Result: ${km(t.distance_km)} km.`:''}</dd></dl>
- <h3>Stop times · numeric sequence order</h3><div class="table-wrap"><table><thead><tr><th>Sequence</th><th>Stop ID</th><th>Arrival</th><th>Departure</th><th>Cumulative distance · ${esc(meta.units)}</th><th>Timepoint</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.stop_sequence)}</td><td class="code">${esc(r.stop_id)}</td><td class="code">${esc(r.arrival_time||'—')}</td><td class="code">${esc(r.departure_time||'—')}</td><td class="numeric">${esc(r.shape_dist_traveled||'missing')}</td><td>${esc(r.timepoint||'—')}</td></tr>`).join('')}</tbody></table></div>`);
+ <h3>Stop times · numeric sequence order</h3><div class="table-wrap"><table><thead><tr><th>Sequence</th><th>Stop / coordinates</th><th>Arrival</th><th>Departure</th><th>Cumulative distance · ${esc(meta.units)}</th><th>From previous · km</th><th>Timepoint</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${esc(r.stop_sequence)}</td><td><button class="record-link" data-map-stop="${i}">${esc(r.stop_id)}</button><span class="cell-secondary" data-stop-name="${i}"></span><span class="cell-secondary code" data-stop-location="${i}">Loading coordinates…</span></td><td class="code">${esc(r.arrival_time||'—')}</td><td class="code">${esc(r.departure_time||'—')}</td><td class="numeric">${esc(r.shape_dist_traveled||'missing')}</td><td class="numeric">${i===0?'—':deltas[i]==null?'Unavailable':num(deltas[i],3)}</td><td>${esc(r.timepoint||'—')}</td></tr>`).join('')}</tbody></table></div>`);
+ loadDetailMap([t],rows);
  }catch(e){showError(e);}
 }
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
@@ -121,8 +147,8 @@ for(const id of ['date','route','sort'])$(id).addEventListener('change',()=>{off
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;currentBlock=null;query();},250);});
 $('previous').addEventListener('click',()=>{offset=Math.max(0,offset-LIMIT);query();});
 $('next').addEventListener('click',()=>{offset+=LIMIT;query();});
-document.addEventListener('click',event=>{const b=event.target.closest('[data-block]'),t=event.target.closest('[data-trip]');if(b)showBlock(b.dataset.block);if(t)showTrip(t.dataset.trip);if(event.target.closest('[data-close]'))event.target.closest('dialog').close();});
-$('detail-dialog').addEventListener('close',()=>{currentBlock=null;});
+document.addEventListener('click',event=>{const b=event.target.closest('[data-block]'),t=event.target.closest('[data-trip]');if(b)showBlock(b.dataset.block);if(t)showTrip(t.dataset.trip);const stop=event.target.closest('[data-map-stop]');if(stop)journeyMap?.focusStop(Number(stop.dataset.mapStop));if(event.target.closest('[data-close]'))event.target.closest('dialog').close();});
+$('detail-dialog').addEventListener('close',()=>{detailRequest++;detailGeneration++;journeyMap?.destroy();journeyMap=null;currentBlock=null;});
 $('export').addEventListener('click',async event=>{event.preventDefault();try{await portalData.export(params());}catch(e){showError(e);}});
 async function initialize(){
  try{const manifest=await portalData.initialize();await loadMeta();
