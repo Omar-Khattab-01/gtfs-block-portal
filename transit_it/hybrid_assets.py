@@ -6,11 +6,51 @@ import json
 import math
 
 
-def trip_bucket(value):
+TRIP_BUCKETS = 4096
+
+
+def matcher_packs(profile):
+    """Exact segments in 0.0025-degree cells, grouped into at most 16 files.
+
+    Expand each segment's box by at least 115 m, including the full latitude
+    extent of a query cell. No geometry is simplified or distance recalculated.
+    """
+    packs = [{'distance_km':profile['distance_km'],'points':[], 'segments':[], 'cells':{}} for _ in range(16)]
+    seen = [{} for _ in packs]
+    vertices = [{} for _ in packs]
+    for index, (a, b) in enumerate(zip(profile['points'],profile['points'][1:])):
+        latitude = max(abs(a[0]), abs(b[0])) + .0025
+        if latitude >= 80:
+            return None
+        dy = 115 / 111194.9266
+        dx = dy / math.cos(math.radians(latitude))
+        x0,x1 = math.floor((min(a[0],b[0])-dy)*400),math.floor((max(a[0],b[0])+dy)*400)
+        y0,y1 = math.floor((min(a[1],b[1])-dx)*400),math.floor((max(a[1],b[1])+dx)*400)
+        # Reject pathological segments rather than creating unbounded assets.
+        if (x1-x0+1)*(y1-y0+1)>4096:
+            return None
+        for x in range(x0,x1+1):
+            for y in range(y0,y1+1):
+                pack_id = ((x*31)^y)&15
+                pack, lookup = packs[pack_id], seen[pack_id]
+                if index not in lookup:
+                    lookup[index] = len(pack['segments'])
+                    endpoints = []
+                    for original, point in [(index,a),(index+1,b)]:
+                        if original not in vertices[pack_id]:
+                            vertices[pack_id][original] = len(pack['points'])
+                            pack['points'].append(point)
+                        endpoints.append(vertices[pack_id][original])
+                    pack['segments'].append(endpoints)
+                pack['cells'].setdefault(f'{x}:{y}',[]).append(lookup[index])
+    return packs
+
+
+def trip_bucket(value, count=256):
     h = 2166136261
     for c in value:
         h = ((h ^ ord(c)) * 16777619) & 0xffffffff
-    return h % 256
+    return h % count
 
 
 def route_profile(shape, stops, coordinates, factor):
@@ -75,6 +115,7 @@ def write_hybrid_assets(data, snapshot, maps, services, units):
     root = data/'hybrid'
     (root/'trips').mkdir(parents=True)
     (root/'profiles').mkdir()
+    (root/'matchers').mkdir()
     def read(path):
         with gzip.open(path,'rt',encoding='utf-8') as f:
             return json.load(f)
@@ -84,7 +125,7 @@ def write_hybrid_assets(data, snapshot, maps, services, units):
         for path in (data/'shapes').glob('*.gz'):
             shapes.update(read(path))
     factor = {'meters':0.001,'kilometers':1}.get(units)
-    indexes, profiles = [{} for _ in range(256)], {}
+    indexes, profiles, matched = [{} for _ in range(TRIP_BUCKETS)], {}, set()
     for entry in services.values():
         for trip in read(data/'services'/entry['path'].rsplit('/',1)[1]):
             profile_id = None
@@ -95,12 +136,18 @@ def write_hybrid_assets(data, snapshot, maps, services, units):
                     profiles[key] = route_profile(shapes.get(trip.get('shape_id'),[]),trip.get('stop_progress',[]),coordinates,factor)
                     if profiles[key]:
                         (root/'profiles'/f'{key}.json').write_text(json.dumps(profiles[key],separators=(',',':')),encoding='utf-8')
+                        packs = matcher_packs(profiles[key])
+                        if packs:
+                            matched.add(key)
+                            (root/'matchers'/key).mkdir()
+                            for pack_id,pack in enumerate(packs):
+                                (root/'matchers'/key/f'{pack_id:x}.json').write_text(json.dumps(pack,separators=(',',':')),encoding='utf-8')
                 if profiles[key]:
                     profile_id = key
-            indexes[trip_bucket(trip['trip_id'])][trip['trip_id']] = {
+            indexes[trip_bucket(trip['trip_id'], TRIP_BUCKETS)][trip['trip_id']] = {
                 'route_id':trip['route_id'],'block_id':trip.get('block_id',''),'service_id':trip['service_id'],
                 'start':trip.get('start'),'end':trip.get('end'),'distance_km':trip.get('distance_km'),
-                'frequency_template':trip.get('frequency_template',False),'profile':profile_id}
+                'frequency_template':trip.get('frequency_template',False),'profile':profile_id,'matcher':1 if profile_id in matched else None}
     for i,index in enumerate(indexes):
-        (root/'trips'/f'{i:02x}.json').write_text(json.dumps(index,separators=(',',':')),encoding='utf-8')
-    return {'path':f'/data/{snapshot}/hybrid/','trip_buckets':256,'profiles':sum(bool(p) for p in profiles.values()),'method':'GPS positions on route geometry calibrated to stop_times.shape_dist_traveled'}
+        (root/'trips'/f'{i:03x}.json').write_text(json.dumps(index,separators=(',',':')),encoding='utf-8')
+    return {'path':f'/data/{snapshot}/hybrid/','trip_buckets':TRIP_BUCKETS,'profiles':sum(bool(p) for p in profiles.values()),'method':'GPS positions on route geometry calibrated to stop_times.shape_dist_traveled'}

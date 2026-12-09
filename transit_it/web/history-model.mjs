@@ -12,7 +12,7 @@ export function legacyTripRows(outing){
 export function tripHistory(outing){
  return Array.isArray(outing.visits)?[...(outing.prior_trip_history||[]),...outing.visits]:legacyTripRows(outing);
 }
-function bucket(id){let h=2166136261;for(let i=0;i<id.length;i++)h=Math.imul(h^id.charCodeAt(i),16777619);return ((h>>>0)%256).toString(16).padStart(2,'0');}
+function bucket(id,count=256){count=count===4096?4096:256;let h=2166136261;for(let i=0;i<id.length;i++)h=Math.imul(h^id.charCodeAt(i),16777619);return ((h>>>0)%count).toString(16).padStart(count===4096?3:2,'0');}
 const indexes=new Map();
 export async function legacyTrace(outing,data,{profileLoader=loadProfile,indexLoader=async path=>{const r=await fetch(path);if(!r.ok)throw Error();return r.json();}}={}){
  const basic=capturedTrace(outing.trail),refs=Object.entries(outing.trips||{});
@@ -22,7 +22,7 @@ export async function legacyTrace(outing,data,{profileLoader=loadProfile,indexLo
  const manifest=data?.manifest,base=manifest?.hybrid?.path;
  if(identity[0]!==manifest?.meta?.sha256||!/^\/data\/[A-Za-z0-9-]+\/hybrid\/$/.test(base||''))return basic;
  try{
-  const path=base+'trips/'+bucket(refs[0][1].trip_id)+'.json';
+  const path=base+'trips/'+bucket(refs[0][1].trip_id,manifest.hybrid.trip_buckets)+'.json';
   if(!indexes.has(path))indexes.set(path,indexLoader(path).catch(e=>{indexes.delete(path);throw e;}));
   const trip=(await indexes.get(path))[refs[0][1].trip_id];if(!trip?.profile||trip.route_id!==refs[0][1].route_id||trip.start!==identity[3])return basic;
   const key='v1:'+identity[0]+':'+trip.profile,profile=await profileLoader(key),paths=[];let prior=null,first=null,last=null,unavailable=0;

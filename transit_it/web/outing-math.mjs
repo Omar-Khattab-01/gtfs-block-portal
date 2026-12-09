@@ -18,11 +18,16 @@ export function gpsDistance(a,b){
 }
 // Sequential matching avoids choosing a later branch of a loop solely because it is nearby.
 export function routeProgress(profile,r,previous=null){
- if(!located(r)||!profile?.points?.length)return null;
+ if(!located(r)||!(profile?.points?.length||profile?.segments?.length))return null;
  const cos=Math.cos(r.lat*Math.PI/180),scale=111194.9266,dt=previous?r.timestamp-previous.timestamp:null;
- let best=null;const candidates=[];
- for(let i=1;i<profile.points.length;i++){
-  const a=profile.points[i-1],b=profile.points[i],dx=(b[1]-a[1])*scale*cos,dy=(b[0]-a[0])*scale,l2=dx*dx+dy*dy;if(!l2)continue;
+ let best=null;const candidates=[],radius=115/scale,lonRadius=radius/Math.max(Math.abs(cos),1e-12);
+ const segments=profile.segments,length=segments?segments.length:profile.points.length-1;
+ for(let i=0;i<length;i++){
+  const a=segments?segments[i][0]:profile.points[i],b=segments?segments[i][1]:profile.points[i+1];
+  // A match must be within 100 m; ambiguity checks reach at most 15 m further.
+  // Bounding boxes discard distant segments without changing accepted matches.
+  if(r.lat<Math.min(a[0],b[0])-radius||r.lat>Math.max(a[0],b[0])+radius||r.lon<Math.min(a[1],b[1])-lonRadius||r.lon>Math.max(a[1],b[1])+lonRadius)continue;
+  const dx=(b[1]-a[1])*scale*cos,dy=(b[0]-a[0])*scale,l2=dx*dx+dy*dy;if(!l2)continue;
   const x=(r.lon-a[1])*scale*cos,y=(r.lat-a[0])*scale,u=Math.max(0,Math.min(1,(x*dx+y*dy)/l2));
   const km=a[2]+u*(b[2]-a[2]);
   if(previous&&dt>0&&dt<=MAX_PAIR_SECONDS&&(km<previous.km-.05||km>previous.km+dt*.06+.1))continue;

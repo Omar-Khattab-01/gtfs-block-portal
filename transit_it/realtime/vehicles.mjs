@@ -6,7 +6,7 @@ export function sourceIsFresh(feed,now){return Boolean(feed&&!feed.error&&!feed.
 // Presence follows publication snapshots, independently of GPS age, trips and service dates.
 export function applyVehicleSnapshot(previous,records,feed,now,contexts=new Map()){
  if(!sourceIsFresh(feed,now)||previous?.snapshot_at>=feed.timestamp)return {document:previous,changed:false};
- feed={...feed,continuity_interrupted:Boolean(previous&&feed.last_failure_at>previous.received_at)};
+ feed={...feed,continuity_interrupted:Boolean(previous&&(feed.last_failure_at>previous.received_at||previous.collection_failed_at>=previous.received_at))};
  const today=calendarDate(feed.timestamp),cutoff=new Date(Date.parse(calendarDate(now)+'T12:00:00Z')-6*86400000).toISOString().slice(0,10);
  const vehicles=Object.create(null),latest=new Map();
  for(const record of records){

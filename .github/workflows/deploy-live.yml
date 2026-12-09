@@ -33,7 +33,7 @@ jobs:
           entries=call(base+'?per_page=100')
           found=next((d for d in entries if d['name']=='route-block-live-history'),None)
           database=found or call(base,{'name':'route-block-live-history'})
-          for name in ['wrangler.jsonc','collector.wrangler.jsonc']:
+          for name in ['wrangler.jsonc','collector.wrangler.jsonc','slices.wrangler.jsonc']:
               p=pathlib.Path('transit_it/realtime')/name
               config=json.loads(p.read_text())
               config['d1_databases']=[{'binding':'DB','database_name':'route-block-live-history','database_id':database['uuid']}]
@@ -43,5 +43,7 @@ jobs:
       - name: Apply schema and deploy the private collector and read-only API
         run: |
           npx --yes wrangler@4.151.0 d1 execute route-block-live-history --remote --config transit_it/realtime/wrangler.jsonc --file transit_it/realtime/schema.sql --yes
-          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/collector.wrangler.jsonc
+          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/slices.wrangler.jsonc
+          # The API accepts both feed layouts before the collector writes the new one.
           npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/wrangler.jsonc
+          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/collector.wrangler.jsonc

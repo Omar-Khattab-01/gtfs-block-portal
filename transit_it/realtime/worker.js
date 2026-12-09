@@ -1,7 +1,9 @@
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
 const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;
-async function collect(env,now){
+// Read metadata without transferring and parsing the entire feed on every page poll.
+const metadataSQL="SELECT id, CASE WHEN id LIKE 'feed:%' THEN json_remove(json_set(payload,'$.count',coalesce(json_extract(payload,'$.count'),json_array_length(payload,'$.records'),0),'$.undated',coalesce(json_extract(payload,'$.undated'),(SELECT count(*) FROM json_each(rt_meta.payload,'$.records') WHERE length(json_extract(value,'$.start_date'))<>8)),'$.unidentified',coalesce(json_extract(payload,'$.unidentified'),(SELECT count(*) FROM json_each(rt_meta.payload,'$.records') WHERE json_extract(value,'$.vehicle_id')=''))),'$.records','$.vehicle_buckets','$.schedule') ELSE payload END AS payload FROM rt_meta";
+export async function collect(env,now){
  if(!env.DB||!env.COLLECTOR)return;
  const lock=await env.DB.prepare('UPDATE rt_lock SET until_at=? WHERE id=1 AND until_at<? RETURNING id').bind(now+180,now).first();if(!lock)return;
  try{
@@ -14,13 +16,25 @@ async function collect(env,now){
    schedule={sha256:schedule_sha256,hybrid:manifest.hybrid,calendar:manifest.calendar,exceptions:manifest.exceptions};
   }catch{schedule_error='Schedule manifest unavailable; trip joins paused. Vehicle visibility continues.';}
   const results=[];
-  for(const kind of ['vp','tu']){const r=await env.COLLECTOR.fetch('https://collector.internal/capture?kind='+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule_sha256,schedule:kind==='vp'?schedule:null})});results.push(await r.json());}
-  const jobs=[...Array.from({length:4},(_,partition)=>({path:'merge',partition})),...Array.from({length:16},(_,partition)=>({path:'vehicles',partition}))],merged=[];
+  for(const kind of ['vp','tu']){
+   try{const r=await env.COLLECTOR.fetch('https://collector.internal/capture?kind='+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule_sha256,schedule:kind==='vp'?schedule:null})});if(!r.ok)throw Error();results.push(await r.json());}
+   catch{
+    results.push({ok:false,kind,error:'Capture invocation failed; previous observations retained'});
+    try{await env.DB.prepare("UPDATE rt_meta SET payload=json_set(payload,'$.error','Capture invocation failed','$.failed_at',?,'$.last_failure_at',?) WHERE id=?").bind(now,now,'feed:'+kind).run();}catch{console.error('Capture failure marker could not be persisted');}
+   }
+  }
+  const jobs=[...Array.from({length:4},(_,partition)=>({path:'merge',partition})),...Array.from({length:8},(_,partition)=>({path:'vehicles',partition}))],merged=[];
   // Bound simultaneous static-asset requests and split geometry CPU across vehicle buckets.
   for(let i=0;i<jobs.length;i+=2)merged.push(...await Promise.all(jobs.slice(i,i+2).map(async({path,partition})=>{
-   const r=await env.COLLECTOR.fetch('https://collector.internal/'+path+'?partition='+partition,{method:'POST'});if(!r.ok)throw Error('History update failed');return {...await r.json(),kind:path};
+   try{const r=await env.COLLECTOR.fetch('https://collector.internal/'+path+'?partition='+partition,{method:'POST'});if(!r.ok)throw Error();return {...await r.json(),kind:path};}
+   catch{
+    // Persist a boundary even when the child was terminated before its catch ran.
+    // A later successful invocation must not credit movement across this failure.
+    if(path==='vehicles')try{await env.DB.prepare("UPDATE rt_vehicles SET payload=json_set(payload,'$.collection_failed_at',?) WHERE bucket=?").bind(now,partition).run();}catch{console.error('Vehicle failure marker could not be persisted');}
+    return {ok:false,kind:path,partition,error:'Partition invocation failed; previous observations retained'};
+   }
   })));
-  const status={last_check:now,first_check:now,feeds:results,partitions:merged,schedule_error};
+  const status={dispatch_version:2,last_check:now,first_check:now,feeds:results,partitions:merged,schedule_error,partial:results.some(r=>!r.ok)||merged.some(r=>!r.ok)};
   const previous=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(previous)status.first_check=JSON.parse(previous.payload).first_check;
   await env.DB.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('collection',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify(status),now).run();
   // Retain seven service days; each day uses at most 16 rows rather than one write per vehicle.
@@ -30,6 +44,28 @@ async function collect(env,now){
   await env.DB.prepare('DELETE FROM rt_outings WHERE end_date<?').bind(cutoff).run();
   await env.DB.prepare('DELETE FROM rt_profiles WHERE updated_at<?').bind(now-8*86400).run();
  }finally{await env.DB.prepare('UPDATE rt_lock SET until_at=0 WHERE id=1').run();}
+}
+// A separate private Cron invocation owns buckets 8–15. This keeps the entire
+// service-binding tree below 32 invocations and gives each half-bucket its CPU limit.
+export async function collectRemainingVehicles(env,now){
+ if(!env.DB||!env.COLLECTOR)return;
+ const lock=await env.DB.prepare('UPDATE rt_lock SET until_at=? WHERE id=2 AND until_at<? RETURNING id').bind(now+180,now).first();if(!lock)return;
+ try{
+  const prior=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();
+  if(!prior||JSON.parse(prior.payload).dispatch_version!==2)return; // wait for safe cutover
+  let ready=false;
+  for(let attempt=0;attempt<8;attempt++){
+   const row=await env.DB.prepare("SELECT json_extract(payload,'$.received_at') AS received_at FROM rt_meta WHERE id='feed:vp'").first();
+   if(row?.received_at>=Math.floor(now/60)*60){ready=true;break;}
+   await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  const partitions=[];
+  for(let part=8;part<16;part+=2)partitions.push(...await Promise.all([part,part+1].map(async partition=>{
+   try{if(!ready)throw Error();const response=await env.COLLECTOR.fetch('https://collector.internal/vehicles?partition='+partition,{method:'POST'});if(!response.ok)throw Error();return {...await response.json(),kind:'vehicles'};}
+   catch{try{await env.DB.prepare("UPDATE rt_vehicles SET payload=json_set(payload,'$.collection_failed_at',?) WHERE bucket=?").bind(now,partition).run();}catch{console.error('Vehicle failure marker could not be persisted');}return {ok:false,kind:'vehicles',partition,error:'Partition invocation failed; previous observations retained'};}
+  })));
+  await env.DB.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('vehicle_collection',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify({last_check:now,partitions,partial:partitions.some(p=>!p.ok)}),now).run();
+ }finally{await env.DB.prepare('UPDATE rt_lock SET until_at=0 WHERE id=2').run();}
 }
 export default {
  async scheduled(event,env,ctx){await collect(env,Math.floor(event.scheduledTime/1000));},
@@ -64,9 +100,8 @@ export default {
     const archiveQuery=env.DB.prepare('SELECT payload,end_date,outing_id FROM rt_outings'+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY end_date DESC,outing_id DESC LIMIT 501').bind(...args);
     let stateQuery=env.DB.prepare('SELECT payload FROM rt_vehicles ORDER BY bucket');
     if(vehicle){let h=2166136261;for(let i=0;i<vehicle.length;i++)h=Math.imul(h^vehicle.charCodeAt(i),16777619);stateQuery=env.DB.prepare('SELECT payload FROM rt_vehicles WHERE bucket=?').bind((h>>>0)%16);}
-    const [state,metadata,archive]=await Promise.all([cursor?{results:[]}:stateQuery.all(),cursor?{results:[]}:env.DB.prepare("SELECT id,payload FROM rt_meta WHERE id IN ('feed:vp','vehicle_tracking','outing_tracking','collection')").all(),archiveQuery.all()]);
-    const meta={};for(const r of metadata.results){const data=JSON.parse(r.payload);if(r.id==='feed:vp'){const {records,schedule,...rest}=data;meta.vp={...rest,count:records.length,unidentified:records.filter(r=>!r.vehicle_id).length};}else meta[r.id]=data;}
-    if(!cursor&&ctx&&(!meta.collection?.last_check||Math.floor(Date.now()/1000)-meta.collection.last_check>65))ctx.waitUntil(collect(env,Math.floor(Date.now()/1000)).catch(()=>{}));
+    const [state,metadata,archive]=await Promise.all([cursor?{results:[]}:stateQuery.all(),cursor?{results:[]}:env.DB.prepare(metadataSQL+" WHERE id IN ('feed:vp','vehicle_tracking','outing_tracking','collection','vehicle_collection')").all(),archiveQuery.all()]);
+    const meta={};for(const r of metadata.results){const data=JSON.parse(r.payload);meta[r.id==='feed:vp'?'vp':r.id]=data;}
     const last=archive.results[499],next=archive.results.length>500?JSON.stringify([last.end_date,last.outing_id]):null;
     return new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"history_limited":false,"next_cursor":'+JSON.stringify(next)+',"report_date":'+JSON.stringify(date)+',"archived":['+archive.results.slice(0,500).map(row=>row.payload).join(',')+'],"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}});
    }catch{return json({error:'Vehicle visibility is temporarily unavailable'},503);}
@@ -74,9 +109,8 @@ export default {
   const date=u.searchParams.get('date')||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   if(!validDate(date))return json({error:'Choose a valid service date'},400);
   try{
-   const [state,metadata]=await Promise.all([env.DB.prepare('SELECT payload FROM rt_state WHERE service_date=? ORDER BY bucket').bind(date).all(),env.DB.prepare('SELECT id,payload FROM rt_meta').all()]);
-   const meta={};for(const r of metadata.results){const data=JSON.parse(r.payload);if(r.id.startsWith('feed:')){const {records,schedule,...rest}=data;meta[r.id.slice(5)]={...rest,count:records.length,undated:records.filter(r=>!/^\d{8}$/.test(r.start_date)).length};}else meta[r.id]=data;}
-   if(ctx&&(!meta.collection?.last_check||Math.floor(Date.now()/1000)-meta.collection.last_check>65))ctx.waitUntil(collect(env,Math.floor(Date.now()/1000)).catch(()=>{}));
+   const [state,metadata]=await Promise.all([env.DB.prepare('SELECT payload FROM rt_state WHERE service_date=? ORDER BY bucket').bind(date).all(),env.DB.prepare(metadataSQL).all()]);
+   const meta={};for(const r of metadata.results)meta[r.id.startsWith('feed:')?r.id.slice(5):r.id]=JSON.parse(r.payload);
    const body='{"configured":true,"date":'+JSON.stringify(date)+',"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"shards":['+state.results.map(row=>row.payload).join(',')+']}';
    return new Response(body,{headers:{...headers,'Cache-Control':'public, max-age=15'}});
   }catch{return json({error:'Live observations are temporarily unavailable'},503);}

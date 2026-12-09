@@ -2,7 +2,11 @@ import {ABSENCE_SECONDS,MAX_PAIR_SECONDS,located,gpsDistance,routeProgress,local
 import {visitFor,updateVisit,visitKey} from './trip-history.mjs';
 const fresh=(r,feed)=>located(r)&&r.timestamp>0&&r.timestamp<=feed.timestamp&&feed.received_at-r.timestamp<=120;
 const emptyDay=()=>({shape_km:0,gps_km:0,revenue_km:0,observed_s:0,revenue_s:0,pairs:0});
-function copyOuting(o){return {...o,days:Object.fromEntries(Object.entries(o.days).map(([k,v])=>[k,{...v}])),trips:{...o.trips},breakdown:Object.fromEntries(Object.entries(o.breakdown).map(([k,v])=>[k,{...v}])),trail:[...o.trail],gaps:[...o.gaps],visits:o.visits?.map(v=>({...v,paths:v.paths.map(p=>({...p,...(p.points?{points:[...p.points]}:{})}))}))};}
+function copyOuting(o){return {...o,days:Object.fromEntries(Object.entries(o.days).map(([k,v])=>[k,{...v}])),trips:{...o.trips},breakdown:Object.fromEntries(Object.entries(o.breakdown).map(([k,v])=>[k,{...v}])),trail:[...o.trail],gaps:[...o.gaps],visits:o.visits?.map((v,i)=>{
+ // Only the current visit's final path can be extended. Older paths are immutable.
+ if(i!==o.visits.length-1)return {...v};
+ const paths=[...v.paths],last=paths.at(-1);if(last)paths[paths.length-1]={...last,...(last.points?{points:[...last.points]}:{})};return {...v,paths};
+})};}
 function addGap(o,a,b,reason){o.gap_count++;o.gaps.push({start:a,end:b,reason});if(o.gaps.length>24){o.gaps.shift();o.gap_details_truncated=true;}}
 function addPair(o,old,r,context,progress){
  const dt=r.timestamp-old.timestamp,chord=gpsDistance(old,r);
