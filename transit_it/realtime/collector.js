@@ -95,14 +95,14 @@ export async function vehicleSlice(request,env){
   ?await env.DB.prepare(`WITH source(payload) AS MATERIALIZED (SELECT jsonb(payload) FROM rt_vehicles WHERE bucket=?2) SELECT json_group_object(i.value,json(${hot})) AS vehicles FROM source v,json_each(?1) i WHERE json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL`).bind(JSON.stringify(ids),partition,JSON.stringify(Object.fromEntries(records.map(r=>[r.vehicle_id,1])))).first()
   :await env.DB.prepare("SELECT json_group_object(j.key,json(j.value)) AS vehicles FROM rt_vehicles v,json_each(v.payload,'$.vehicles') j WHERE v.bucket=? AND j.key IN (SELECT value FROM json_each(?))").bind(partition,JSON.stringify(ids)).first();
  const previous=metadata?{...metadata,vehicles:JSON.parse(selected?.vehicles||'{}')}:null;
- const contexts=new Map(),budget={remaining:36,fetch:env.ROUTE_ASSETS?env.ROUTE_ASSETS.fetch.bind(env.ROUTE_ASSETS):fetch,
+ const contexts=new Map(),budget={remaining:36,fetch:env.ROUTE_ASSETS?env.ROUTE_ASSETS.fetch.bind(env.ROUTE_ASSETS):(...args)=>fetch(...args),
    ensureProfile:async(id,path)=>{
     const usedAfter=Math.floor(now/86400)*86400;
     const existing=await env.DB.prepare('SELECT updated_at FROM rt_profiles WHERE id=?').bind(id).first();
     if(existing){if(existing.updated_at<usedAfter){if(budget.remaining--<=0)return false;await env.DB.prepare('UPDATE rt_profiles SET updated_at=? WHERE id=? AND updated_at<?').bind(now,id,usedAfter).run();}return true;}
     if(budget.remaining<2)return false;budget.remaining-=2; // fetch plus D1 insert
-    const response=await budget.fetch('https://route-block-distance.pages.dev'+path,{redirect:'manual',signal:AbortSignal.timeout(5000),cf:{cacheTtl:86400}});if(!response.ok)return false;
-    const raw=await response.text();if(raw.length>1800000)return false;
+    let raw;try{const response=await budget.fetch('https://route-block-distance.pages.dev'+path,{redirect:'manual',signal:AbortSignal.timeout(5000),cf:{cacheTtl:86400}});if(!response.ok)return false;raw=await response.text();}catch{return false;}
+    if(raw.length>1800000)return false;
     await env.DB.prepare('INSERT OR IGNORE INTO rt_profiles(id,payload,updated_at) VALUES (?,?,?)').bind(id,raw,now).run();
     return true;
    },

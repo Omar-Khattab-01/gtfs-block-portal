@@ -110,8 +110,9 @@ test('Hybrid route assets produce persisted vehicle outing revenue estimates thr
  const doc=()=>({header:{gtfs_realtime_version:'2.0',timestamp:absent?now:now-(second?30:90)},entity:absent?[]:[{id:'v',vehicle:{vehicle:{id:'0042'},trip:{trip_id:'T',route_id:'R',start_date:date.replaceAll('-',''),start_time:'23:50:00'},timestamp:now-(second?30:90),position:{latitude:second?45.0008:45.0002,longitude:-75}}}]});
  const geometry={distance_km:.3,points:[[45,-75,0],[45.001,-75,.1],[45.001,-74.998,.3]]};
  const assets=async request=>{const path=new URL(request.url).pathname;return Response.json(path.includes('/trips/')?{T:{route_id:'R',block_id:'01-12',service_id:'S',start:85800,end:87000,distance_km:.3,profile:'c'.repeat(24),matcher:1}}:path.includes('/matchers/')?{...geometry,segments:[[0,1],[1,2]],cells:{'18000:-30000':[0,1]}}:geometry);};
+ for(const profileAvailable of [true,false]){second=false;absent=false;
  const mf=new Miniflare(convertV4MiniflareOptions({workers:[
-  {name:'collector',modules:[{type:'ESModule',path:resolve(directory,'fixture-hybrid.js'),contents:collector}],modulesRoot:directory,compatibilityDate:'2026-12-01',d1Databases:{DB:'hybrid-runtime'},bindings:{PROD_API_KEY:'fixture-only'},serviceBindings:{SLICES:'collector',FIXTURES:async()=>Response.json(doc()),ROUTE_ASSETS:assets}},
+  {name:'collector',modules:[{type:'ESModule',path:resolve(directory,'fixture-hybrid.js'),contents:collector}],modulesRoot:directory,compatibilityDate:'2026-12-01',d1Databases:{DB:'hybrid-runtime'},bindings:{PROD_API_KEY:'fixture-only'},serviceBindings:{SLICES:'collector',FIXTURES:async()=>Response.json(doc())},outboundService:request=>!profileAvailable&&new URL(request.url).pathname.includes('/profiles/')?Response.error():assets(request)},
   {name:'api',modules:[{type:'ESModule',path:resolve(directory,'worker.js'),contents:await readFile(resolve(directory,'worker.js'),'utf8')}],modulesRoot:directory,compatibilityDate:'2026-12-01',d1Databases:{DB:'hybrid-runtime'},serviceBindings:{COLLECTOR:'collector'}}
  ]}));
  try{
@@ -123,9 +124,9 @@ test('Hybrid route assets produce persisted vehicle outing revenue estimates thr
   const response=await api.fetch('https://api.test/vehicles'),body=await response.text();assert.ok(!body.includes('fixture-only'));const p=JSON.parse(body),v=p.shards.flatMap(d=>Object.values(d.vehicles))[0];
   assert.equal(v.activity.outings.length,1);const o=v.activity.outings[0],t=outingTotals(o);assert.ok(Math.abs(t.shape_km-.06)<.00001);assert.equal(t.gps_km,0);assert.equal(t.revenue_s,60);assert.ok(Math.abs(t.revenue_km-.06)<.00001);assert.equal(Object.values(o.trips)[0].block_id,'01-12');assert.equal(p.meta.vp.schedule,undefined);
   assert.equal(o.visits.length,1);assert.equal(o.visits[0].paths.length,1);assert.ok(Math.abs(o.visits[0].last_progress_km-.08)<.00001);
-  const profileId='v1:'+sha+':'+ 'c'.repeat(24),profileResponse=await api.fetch('https://api.test/profile?id='+profileId);
-  assert.equal(profileResponse.status,200);assert.equal((await profileResponse.json()).distance_km,.3);
-  assert.equal((await db.prepare('SELECT count(*) AS n FROM rt_profiles').first()).n,1);
+  const profileId='v1:'+sha+':'+ 'c'.repeat(24);
+  if(profileAvailable){const profileResponse=await api.fetch('https://api.test/profile?id='+profileId);assert.equal(profileResponse.status,200);assert.equal((await profileResponse.json()).distance_km,.3);}
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM rt_profiles').first()).n,profileAvailable?1:0);
   assert.equal((await api.fetch('https://api.test/profile?id=bad')).status,400);
   assert.equal((await api.fetch('https://api.test/profile?id='+profileId,{method:'POST'})).status,405);
   const stored=JSON.parse((await db.prepare('SELECT payload FROM rt_vehicles WHERE bucket=?').bind(shard('0042')).first()).payload),state=stored.vehicles['0042'];
@@ -148,6 +149,7 @@ test('Hybrid route assets produce persisted vehicle outing revenue estimates thr
   assert.equal((await api.fetch('https://api.test/vehicles?cursor=bad')).status,400);
 
  }finally{await mf.dispose();}
+ }
 });
 test('A failed half-bucket commits neither active state nor archives; retry preserves history atomically',async()=>{
  const bundle=(await build({entryPoints:[resolve(directory,'collector.js')],bundle:true,write:false,format:'esm',target:'es2022'})).outputFiles[0].text;
