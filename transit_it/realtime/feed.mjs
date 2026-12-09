@@ -1,7 +1,9 @@
 // GTFS-RT field-presence normalization: JSON camelCase, snake_case and .NET PascalCase.
+const fieldNames=new Map();
 export function field(obj,name){
  if(!obj||typeof obj!=='object')return undefined;
- const camel=name.replace(/_([a-z])/g,(_,c)=>c.toUpperCase()),pascal=camel[0].toUpperCase()+camel.slice(1);
+ let names=fieldNames.get(name);if(!names){const camel=name.replace(/_([a-z])/g,(_,c)=>c.toUpperCase());names=[camel,camel[0].toUpperCase()+camel.slice(1)];fieldNames.set(name,names);}
+ const [camel,pascal]=names;
  if(obj['Has'+pascal]===false||obj['has'+pascal]===false)return undefined;
  return obj[name]??obj[camel]??obj[pascal];
 }

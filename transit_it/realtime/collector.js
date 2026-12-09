@@ -34,12 +34,12 @@ async function capture(env,kind,now,scheduleHash){
 async function merge(env,partition,now){
  const feedRows=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id IN ('feed:vp','feed:tu')").all();
  const feeds=feedRows.results.map(r=>JSON.parse(r.payload)).filter(f=>!f.error&&!f.stale&&now-f.received_at<=120&&now-f.timestamp<=120);
- const selected=[];
+ const selected=[],earliest=day(now-2*86400),latest=day(now+86400);
  for(const f of feeds)for(const source of f.records){
   const r={...source,schedule_sha256:f.schedule_sha256};
   const date=serviceDate(r.start_date),key=instanceKey(r);
   if(!date||!r.trip_id||!fresh(r,now)||Math.floor(shard(key)/4)!==partition)continue;
-  if(date<day(now-2*86400)||date>day(now+86400))continue;
+  if(date<earliest||date>latest)continue;
   selected.push({kind:f.kind,r,date,key,bucket:shard(key)});
  }
  const buckets=[partition*4,partition*4+1,partition*4+2,partition*4+3];
