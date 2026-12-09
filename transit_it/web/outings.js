@@ -45,6 +45,7 @@ export class OutingReport{
   $('outings-count').textContent=`${groups.length.toLocaleString()} distinct vehicles · ${rows.length.toLocaleString()} outings · ${$('vehicles-date').value||'all retained dates'}${$('vehicles-date').value?' · figures allocated to this date; overnight outings remain whole':''}`;
   $('outings-table-title').textContent=view==='totals'?'Accumulated mileage by vehicle':'One row per inferred outing';
   const list=view==='totals'?groups:rows;
+  $('outings-results').dataset.report=view;
   const numeric=label=>`<th scope="col" class="numeric">${label}</th>`;
   $('outings-results').tHead.innerHTML='<tr><th scope="col">Vehicle</th>'+ (view==='totals'?'<th scope="col">Outings / feed status</th>':'<th scope="col">Start / end · Ottawa</th><th scope="col">Outing status</th>')+numeric('Est. total · km')+numeric('Est. revenue · km')+numeric('Observed time')+numeric('Est. revenue time')+numeric('Unmeasured time')+(view==='totals'?'<th scope="col">Last seen in feed</th>':'<th scope="col">Start / last location</th><th scope="col">Calculation</th>')+'</tr>';
   $('outings-results').tBodies[0].innerHTML=list.map((r,i)=>{

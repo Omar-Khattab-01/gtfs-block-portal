@@ -9,12 +9,21 @@ const day=s=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'n
 export class VehicleSection{
  constructor(data){this.data=data;this.active=false;this.payload=null;this.offset=0;this.version=0;this.map=null;this.timer=null;this.clock=null;this.history=new VehicleHistory(data);this.outings=new OutingReport(()=>this.reportRows(),()=>this.payload,data,id=>this.history.open(id));}
  initialize(){
-  this.history.initialize();this.outings.initialize();$('vehicles-date').value=day(Date.now()/1000);
+  this.initializeTableScroll();this.history.initialize();this.outings.initialize();$('vehicles-date').value=day(Date.now()/1000);
   for(const id of ['vehicles-state','vehicles-date','vehicles-report'])$(id).addEventListener('change',()=>{this.offset=0;this.outings.offset=0;if(id==='vehicles-date')this.refresh();this.render();});
   $('vehicles-search').addEventListener('input',()=>{this.offset=0;this.outings.offset=0;this.render();});
   $('vehicles-clear-date').addEventListener('click',()=>{$('vehicles-date').value='';this.offset=0;this.outings.offset=0;this.refresh();this.render();});
   $('vehicles-export').addEventListener('click',event=>{event.preventDefault();this.export().catch(e=>this.message(e.message));});
   $('vehicles-results').addEventListener('click',event=>{const button=event.target.closest('[data-vehicle-index]');if(button){const row=this.selection()[Number(button.dataset.vehicleIndex)];if(row)this.history.open(row.vehicle_id);}});
+ }
+ initializeTableScroll(){
+  for(const id of ['outings-results','vehicles-results']){
+   const table=$(id),viewport=table.parentElement,tools=document.querySelector(`[data-scroll-tools="${id}"]`),buttons=[...tools.querySelectorAll('button')];
+   const update=()=>{const max=Math.max(0,viewport.scrollWidth-viewport.clientWidth);tools.hidden=max<2;buttons[0].disabled=viewport.scrollLeft<2;buttons[1].disabled=viewport.scrollLeft>=max-2;};
+   for(const button of buttons)button.addEventListener('click',()=>viewport.scrollBy({left:Number(button.dataset.scrollDirection)*Math.max(240,viewport.clientWidth*.65),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}));
+   viewport.addEventListener('scroll',update,{passive:true});const observer=new ResizeObserver(update);observer.observe(viewport);observer.observe(table);update();
+  }
+  $('vehicles-report').addEventListener('change',()=>{for(const id of ['outings-results','vehicles-results'])$(id).parentElement.scrollLeft=0;});
  }
  setActive(active){this.active=active;clearTimeout(this.timer);clearInterval(this.clock);if(active){this.fitted=false;this.refresh();this.clock=setInterval(()=>this.render(),10000);}else{this.version++;this.abort?.abort();this.map?.remove();this.map=null;}}
  message(text){$('vehicles-message').textContent=text;$('vehicles-message').hidden=!text;}
