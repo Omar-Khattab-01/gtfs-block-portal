@@ -4,6 +4,10 @@ import argparse
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 import json
 import mimetypes
+import os
+import urllib.request
+import urllib.parse
+import urllib.error
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +18,19 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self,*args,**kwargs):super().__init__(*args,directory=str(ROOT/'dist'),**kwargs)
     def reply(self,data,status=200):
         body=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+    def do_GET(self):
+        parsed=urllib.parse.urlparse(self.path)
+        if parsed.path=='/api/live':
+            source=os.environ.get('LIVE_WORKER_URL','')
+            if source!='https://route-block-live.okhattabom.workers.dev':
+                return self.reply({'configured':False,'error':'Live connection is not configured in this local preview.'},503)
+            date=urllib.parse.parse_qs(parsed.query).get('date',[''])[0]
+            try:
+                with urllib.request.urlopen(urllib.request.Request(source+'/live?'+urllib.parse.urlencode({'date':date}),headers={'User-Agent':'RouteBlockDistance/1.0','Accept':'application/json'}),timeout=20) as response:
+                    return self.reply(json.load(response))
+            except Exception:
+                return self.reply({'error':'Live observations are temporarily unavailable'},503)
+        return super().do_GET()
     def end_headers(self):
         if self.path.startswith('/data/manifest.json'):self.send_header('Cache-Control','no-store')
         policy=next(line.strip().split(': ',1)[1] for line in (ROOT/'web'/'_headers').read_text().splitlines() if line.strip().startswith('Content-Security-Policy:'))

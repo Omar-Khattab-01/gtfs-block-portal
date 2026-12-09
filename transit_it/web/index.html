@@ -10,7 +10,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header"><a href="/" class="brand" aria-label="Route and Block Distance home">Route &amp; Block Distance<span>.</span></a></header>
 <div class="layout"><main id="main" tabindex="-1">
-<nav class="portal-nav" aria-label="Distance views"><button class="active" data-view="blocks">Vehicle blocks</button><button data-view="trips">Individual trips</button><button data-view="unassigned">Unassigned trips</button></nav>
+<nav class="portal-nav" aria-label="Distance views"><button class="active" data-view="blocks">Vehicle blocks</button><button data-view="trips">Individual trips</button><button data-view="unassigned">Unassigned trips</button><button id="live-button" disabled>Live comparison</button></nav>
 <div class="content">
 <div id="error" class="notice error" role="alert" hidden></div>
 <section id="workspace">
@@ -34,6 +34,28 @@
 <div class="table-wrap"><table id="results"><thead></thead><tbody><tr><td class="empty">Load a feed to explore its service.</td></tr></tbody></table></div>
 <div class="pagination"><span id="page-label">No records</span><div><button id="previous" class="button small" disabled>Previous</button><button id="next" class="button small" disabled>Next</button></div></div>
 </section>
+</section>
+<section id="live-section" hidden aria-labelledby="live-title">
+<section class="page-heading"><h1 id="live-title">Live comparison</h1></section>
+<div class="feed-strip"><span id="live-updated">Connecting to live observations…</span><span id="live-coverage"></span></div>
+<div id="live-message" class="notice" role="status" hidden></div>
+<section class="filter-panel live-filters" aria-label="Live comparison filters">
+<div class="field"><label for="live-date">Service date</label><input type="date" id="live-date"></div>
+<div class="field"><label for="live-route">Route</label><select id="live-route"><option value="">All routes</option></select></div>
+<div class="field"><label for="live-group">Compare by</label><select id="live-group"><option value="blocks">Vehicle blocks</option><option value="trips">Individual trips</option></select></div>
+<div class="field"><label for="live-state">Observations</label><select id="live-state"><option value="all">All scheduled service</option><option value="live">Live now</option><option value="observed">Observed</option><option value="unobserved">No vehicle observation</option><option value="cancelled">Cancellation reported</option></select></div>
+<div class="field search-field"><label for="live-search">Find block, trip, vehicle, or route</label><input type="search" id="live-search" placeholder="Search identifiers…"></div>
+</section>
+<p class="scope-note">Block filters keep every trip in a matching block. Trips without a block stay separate in Individual trips.</p>
+<section class="metrics live-metrics" aria-label="Live comparison totals">
+<article class="metric"><div class="metric-label">Scheduled distance · km</div><div class="metric-value" id="live-planned">—</div><div class="metric-note" id="live-planned-note">Full scheduled service for this selection</div></article>
+<article class="metric"><div class="metric-label">Observed GPS estimate · km</div><div class="metric-value" id="live-gps">—</div><div class="metric-note">Only the periods with usable observations</div></article>
+<article class="metric"><div class="metric-label">Trips seen / scheduled</div><div class="metric-value" id="live-seen">—</div><div class="metric-note">A sighting does not prove a completed trip</div></article>
+<article class="metric"><div class="metric-label">Live vehicles</div><div class="metric-value" id="live-vehicles">—</div><div class="metric-note">Positions measured within the last 2 minutes</div></article>
+</section>
+<aside class="time-legend" aria-label="Live comparison legend"><strong>What the live figures mean</strong><dl><div><dt>Observed GPS estimate</dt><dd>Sums straight lines between consecutive vehicle positions, at most 3 minutes apart, on the same trip and vehicle. Small GPS jitter and implausible jumps are excluded. It can miss bends, detours, or periods without reports.</dd></div><div><dt>Route progress estimate</dt><dd>Places the latest GPS report on the scheduled shape and estimates its share of scheduled trip distance. Ambiguous or off-route positions remain unavailable. Predicted delays are forecasts, not actual completed times.</dd></div></dl><p>No observation means unknown, not cancelled or completed. Tracking starts when this collector is connected; earlier service cannot be reconstructed. A blue marker is a current vehicle location. Schedule and observations must use the same feed version and service date.</p></aside>
+<section class="live-map-panel"><h2>Live vehicles</h2><p class="muted" id="live-map-count">No current vehicle locations</p><div id="live-map" class="journey-map" aria-label="Live vehicle map"></div></section>
+<section class="results-panel"><div class="results-heading"><div><h2>Scheduled versus observed</h2><span id="live-count" class="muted"></span></div><a id="live-export" class="button" href="#">Export live comparison</a></div><div class="table-wrap"><table id="live-results"><thead></thead><tbody></tbody></table></div><div class="pagination"><span id="live-page">No records</span><div><button id="live-previous" class="button small" disabled>Previous</button><button id="live-next" class="button small" disabled>Next</button></div></div></section>
 </section><footer>Scheduled service distance · Excludes vehicle movements absent from the schedule.</footer>
 </div></main></div>
 <dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-top"><div><div class="eyebrow" id="detail-kicker">SERVICE DETAIL</div><h2 id="detail-title">Detail</h2></div><button class="close-button" data-close aria-label="Close details">×</button></div><div id="detail-content"></div></dialog>

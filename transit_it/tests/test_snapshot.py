@@ -28,6 +28,7 @@ class SnapshotTests(unittest.TestCase):
                 with gzip.open(root/'site'/entry['path'].lstrip('/'),'rt') as f:services.extend(json.load(f))
             self.assertEqual(len(services),6)
             self.assertEqual(next(t for t in services if t['trip_id']=='t1')['distance_km'],2)
+            self.assertEqual(next(t for t in services if t['trip_id']=='t1')['stop_progress'],[[2,500,'A',85800,85800],[10,2500,'B',87000,87000]])
             path=root/'site'/manifest['stop_path'].lstrip('/')/f'{bucket("t1"):02x}.json.gz'
             with gzip.open(path,'rt') as f:stops=json.load(f)['t1']
             self.assertEqual(stops[0][0],'2');self.assertEqual(stops[-1][0],'10')

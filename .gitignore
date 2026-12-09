@@ -10,3 +10,5 @@ transit_it/.dev.vars
 transit_it/realtime/.wrangler/
 transit_it/realtime/.dev.vars
 transit_it/realtime/node_modules/
+
+.wrangler/

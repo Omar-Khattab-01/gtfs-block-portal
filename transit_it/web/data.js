@@ -49,7 +49,9 @@ export class PortalData{
   const maps=this.manifest.maps;
   if(!maps)throw Error('Map coordinates are not available in this snapshot.');
   if(!this.mapStops)this.mapStops=getJSON(maps.stops,true).catch(e=>{this.mapStops=null;throw e;});
-  const [stops,rows]=await Promise.all([this.mapStops,stopTimes||this.stopTimes(trip.trip_id)]);
+  const clock=s=>s==null?'':`${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  const compact=trip.stop_progress?.map(r=>({stop_sequence:r[0],shape_dist_traveled:r[1],stop_id:r[2],arrival_time:clock(r[3]),departure_time:clock(r[4])}));
+  const [stops,rows]=await Promise.all([this.mapStops,stopTimes||compact||this.stopTimes(trip.trip_id)]);
   let shape=[];
   if(trip.shape_id){
    const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(trip.shape_id))),bucket=(hash[0]%maps.shape_buckets).toString(16).padStart(2,'0');

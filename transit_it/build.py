@@ -18,7 +18,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 import app
-from engine import Feed
+from engine import Feed, seconds, number
 
 STOP_FIELDS = ('stop_sequence', 'stop_id', 'arrival_time', 'departure_time', 'shape_dist_traveled', 'timepoint')
 TRIP_FIELDS = ('trip_id','block_id','service_id','route_id','route_label','route_name','trip_headsign','shape_id',
@@ -95,12 +95,7 @@ def write_snapshot(feed, output, archive=None):
     services = {}
     for trip in feed.trips:
         services.setdefault(trip['service_id'], []).append({k:trip.get(k) for k in TRIP_FIELDS})
-    service_index = {}
-    for service_id, trips in services.items():
-        name = hashlib.sha256(service_id.encode()).hexdigest()[:24] + '.json.gz'
-        with gzip.open(services_dir/name, 'wt', encoding='utf-8', compresslevel=6) as f:
-            f.write(compact(trips))
-        service_index[service_id] = dict(path=f'/data/{snapshot}/services/{name}', trips=len(trips))
+    summaries={t['trip_id']:t for group in services.values() for t in group}
     print('Writing stop-time drilldown shards', flush=True)
     writers = [gzip.open(stops_dir/f'{i:02x}.json.gz', 'wt', encoding='utf-8', compresslevel=6) for i in range(128)]
     populated = set()
@@ -114,13 +109,27 @@ def write_snapshot(feed, output, archive=None):
                 if i in populated: writer.write(',')
                 populated.add(i)
                 stop_rows = []
+                progress_rows = []
                 for row in group:
                     stop = json.loads(row[1])
                     stop_rows.append([stop.get(k, '') for k in STOP_FIELDS])
+                    progress_rows.append([number(stop.get('stop_sequence')),number(stop.get('shape_dist_traveled')),stop.get('stop_id',''),seconds(stop.get('arrival_time')),seconds(stop.get('departure_time'))])
+                if trip_id in summaries:summaries[trip_id]['stop_progress_json']=compact(progress_rows)
                 writer.write(compact(trip_id)+':'+compact(stop_rows))
         for writer in writers: writer.write('}')
     finally:
         for writer in writers: writer.close()
+    service_index = {}
+    for service_id, trips in services.items():
+        name = hashlib.sha256(service_id.encode()).hexdigest()[:24] + '.json.gz'
+        with gzip.open(services_dir/name, 'wt', encoding='utf-8', compresslevel=6) as f:
+            f.write('[')
+            for i, trip in enumerate(trips):
+                progress_json=trip.pop('stop_progress_json','[]')
+                if i:f.write(',')
+                f.write(compact(trip)[:-1]+',"stop_progress":'+progress_json+'}')
+            f.write(']')
+        service_index[service_id] = dict(path=f'/data/{snapshot}/services/{name}', trips=len(trips))
     print('Writing stop coordinates and route shapes', flush=True)
     maps = write_map_assets(archive, data, snapshot, {t.get('shape_id') for t in feed.trips})
     meta = feed.public_meta()

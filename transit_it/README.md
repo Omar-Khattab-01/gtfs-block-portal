@@ -60,9 +60,9 @@ The **Export Excel** button produces `.xlsx` with string cells for block, trip, 
 
 ## Free-tier design
 
-GTFS processing happens in the Pages build environment, not inside a Workers request. Browsers load only summaries for services active on the chosen date, plus an individual stop-time shard when needed. Data are precompressed and partitioned; no hosted Python server, D1, R2, paid Worker, or paid database is required. The tiny scheduler uses one of the Free account’s five Cron Triggers and makes one scheduled build-hook request per day.
+GTFS processing happens in the Pages build environment, not inside a Workers request. Browsers load only summaries for services active on the chosen date, plus an individual stop-time shard when needed. Schedule data are precompressed and partitioned; no hosted Python server or R2 is required. Live tracking uses a separate D1 Free database and two small Workers, without enabling a paid plan. The tiny scheduler uses one of the Free account’s five Cron Triggers and makes one scheduled build-hook request per day.
 
-The map-enabled clean snapshot has **248 assets**, **67,095,252 bytes total**, and a **1,008,308-byte largest asset**, below Pages Free's 20,000-file / 25 MiB per-file limits. Once-daily rebuilds are roughly 31 builds/month, before source changes/manual refreshes, within the published 500-build monthly Free allowance. Quotas are shared with the account's other projects; this code does not upgrade or enable paid resources.
+Snapshot tests enforce Pages Free's 20,000-file / 25 MiB per-file limits. Service summaries include compact stop progress arrays for the live comparison; individual shapes and full stop-time detail still load on demand. Once-daily rebuilds are roughly 31 builds/month, before source changes/manual refreshes, within the published 500-build monthly Free allowance. Quotas are shared with the account's other projects; this code does not upgrade or enable paid resources.
 
 See [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/), [deploy hooks](https://developers.cloudflare.com/pages/configuration/deploy-hooks/), [build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/), [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/), and [GitHub schedule semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
@@ -71,12 +71,41 @@ See [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/l
 ```bash
 node --test transit_it/tests/*.test.mjs
 python3 -m unittest discover -s transit_it/tests -p 'test_*.py' -v
+# Node 22+ for real Workers/D1 runtime integration checks:
+npm ci --prefix transit_it/realtime
+npm test --prefix transit_it/realtime
 ```
 
-The 37-test combined suite covers service exceptions and 24+ times, whole-block filters, gaps/overlaps, missing/partial totals, unassigned trips, frequency exclusion, CSV escaping, text-typed Excel identifiers, map segment distances, invalid map coordinates, retired public refresh endpoint, daily scheduler behavior, source preservation, shard contents, and Cloudflare asset limits. `functions/api/refresh.js` also compiles with Wrangler's Pages Functions builder.
+The original calculation and portal suites cover service exceptions and 24+ times, whole-block filters, gaps/overlaps, missing/partial totals, unassigned trips, frequency exclusion, CSV escaping, text-typed Excel identifiers, map segment distances, invalid map coordinates, retired public refresh endpoint, daily scheduler behavior, source preservation, shard contents, and Cloudflare asset limits. `functions/api/refresh.js` also compiles with Wrangler's Pages Functions builder.
 
 The browser implementation was compared with the original Python engine for **every block** on December 8 (857 blocks) and December 20 (389 blocks). All distance, running-time, span, gap, overlap, missing-count, and trip-count values matched. Trip 30109110's 34 stop-time inputs and 25.83071 km matched as well. The simplified interface opens directly to the block tables, with route/date filters, trip drilldown, and Excel exports. Feed-management panels and quality badges are omitted.
 
 All existing calculation limitations remain: meters are an explicit assumption; distance is last minus first cumulative distance; constant zero distances across distinct stops are unavailable; totals may be partial; no unreported deadhead is inferred. See the parent repository's `VERIFICATION.md` for feed facts and source archive metadata checks.
 
 Generated site assets live in `transit_it/dist/` and are ignored by Git. Feed downloads and SQLite caches remain in the root `data/` directory, also ignored. Cloudflare production builds start from a clean checkout; local repeated builds can retain earlier snapshot directories for existing browser sessions.
+
+## Live GTFS-RT comparison
+
+**Live comparison** polls the same-origin read-only `/api/live?date=YYYY-MM-DD` endpoint every minute. Filter by service date, route, block/trip, observation state, or identifier. Block filters retain all trips in matching blocks. Open a trip or block for the scheduled trace, stop distances, and collected comparison; current vehicle positions use blue map markers. Live Excel exports preserve text identifiers and omit feed hashes.
+
+The private `route-block-live-collector` Worker fetches OC Transpo VehiclePositions and TripUpdates using its encrypted `PROD_API_KEY` secret. It has no public route. The public `route-block-live` Worker invokes it through a service binding on Cron `* * * * *`, stores compact date/bucket history in `route-block-live-history` D1, and exposes only public transit observations. The Pages proxy is configured with `LIVE_WORKER_URL`; the subscription key is never sent to the browser or repository. The existing 00:05 UTC static refresh is separate.
+
+Joins require an active scheduled trip, explicit GTFS-RT service date, compatible start time and route, and the same static-feed SHA-256. Frequency templates, undated observations, mismatched feed versions, and unresolved instances are not silently assigned. The SHA is internal provenance and never included in Excel exports. New source versions retain separate history rather than merging incompatible runs.
+
+The source checked on December 8, 2026 provided coordinates but no usable odometer or current-stop-sequence fields. Therefore **observed GPS estimate** sums straight lines between consecutive reports on the same trip/vehicle, with at most 180 seconds between reports. Movements below 15 meters are treated as jitter; jumps above 60 m/s are excluded. The first sighting alone has no distance. Vehicle swaps and long reporting gaps break the chain. These estimates omit unobserved periods and can undercount bends or miss detours; they are not certified actual mileage or proof of trip completion. **Observed time** sums only intervals with usable GPS pairs, not trip runtime. Stop-sequence and odometer normalization are supported if the publisher supplies them later, but the current UI remains explicitly GPS-based.
+
+**Route progress estimate** projects a fresh position onto the scheduled shape, calibrated to cumulative stop distances. Positions beyond 150 meters from the shape and ambiguous repeated alignments remain unavailable. **Schedule by now** interpolates scheduled cumulative stop distances on the service clock, including 24+ hours. Predicted delay/cancellation comes from TripUpdates and remains separate from measured progress. No observation means unknown. Positions older than two minutes are not shown as live, and source errors/staleness are displayed. No history exists before collection started (December 8, 2026, about 20:17 America/Toronto).
+
+History retains seven service dates. Six private subrequests per minute split capture and merge CPU across Workers Free invocations. Sixteen bucket rows per service date keep history writes bounded (roughly 23,040 state writes/day at continuous full updates, plus metadata/locks); quotas are shared with the account and should be checked as usage grows. Individual history rows are bounded below D1's 2 MB row limit. The implementation never upgrades the account automatically.
+
+### Deployment and local live preview
+
+The administrator-only **Deploy live comparison collector** GitHub workflow creates/reuses the dedicated D1 database, applies `realtime/schema.sql`, and deploys the private collector and public reader/scheduler. It uses encrypted repository secret `CLOUDFLARE_LIVE_DEPLOY_TOKEN`, scoped to Workers Scripts Edit, D1 Edit, and Account Settings Read in the intended account. The approved temporary deployment token expires December 15, 2026. Expiry affects future deployments, not the running collector. Replace it through the owner's credential workflow when needed. The OC Transpo key is configured separately as the collector's encrypted `PROD_API_KEY` Worker secret; Wrangler preserves it on deployments.
+
+```bash
+# Build the latest official static feed, then read public live observations locally:
+python3 transit_it/build.py
+LIVE_WORKER_URL=https://route-block-live.okhattabom.workers.dev python3 transit_it/preview.py --port 8770
+```
+
+The normal preview without this environment variable shows an honest disconnected state. Runtime tests use synthetic protobuf feeds with the official GTFS-RT bindings and actual local Workers/D1 simulation. Pure tests cover field presence, GPS continuity and discontinuities, odometers, date/feed/instance joins, 24+ clocks, ambiguous map projection, forecasts, and the read-only Pages proxy. No source GTFS ZIP is changed.

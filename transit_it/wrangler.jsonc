@@ -4,6 +4,7 @@
   "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-12-08",
   "vars": {
-    "DAILY_REFRESH_ENABLED": "yes"
+    "DAILY_REFRESH_ENABLED": "yes",
+    "LIVE_WORKER_URL": "https://route-block-live.okhattabom.workers.dev"
   }
 }

@@ -2,7 +2,9 @@
 import {PortalData} from './data.js';
 import {JourneyMap,mapSection} from './map.js';
 import {segments} from './map-data.mjs';
+import {LiveSection} from './live.js';
 const portalData=new PortalData();
+const liveSection=new LiveSection(portalData,(id,date)=>{$('date').value=date;showTrip(id);},(id,date)=>{$('date').value=date;showBlock(id);});
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = (n, digits=0) => Number(n).toLocaleString(undefined,{minimumFractionDigits:digits,maximumFractionDigits:digits});
@@ -104,6 +106,7 @@ async function loadDetailMap(trips,stopTimes=null){
  if(!available.length){$('map-status').textContent='Map locations could not load. Distance and time details remain available.';return;}
  try{
   journeyMap=new JourneyMap(available,meta.units,entries.length-available.length,id=>showTrip(id));
+  journeyMap.setVehicles(available.map(entry=>({trip_id:entry.trip.trip_id,...liveSection.observation(entry.trip.trip_id,$('date').value)})).filter(r=>r.timestamp));
   if(trips.length===1)available[0].stops.forEach((stop,i)=>{
    const name=document.querySelector(`[data-stop-name="${i}"]`),location=document.querySelector(`[data-stop-location="${i}"]`);
    if(name)name.textContent=stop.stop_name;
@@ -125,6 +128,7 @@ async function showBlock(id){
  openDetail(`Block ${id}`,`SERVICE DATE ${$('date').value}`,`
  <p>${tags(s.routes)} <span class="muted">${s.trips} trips · Services ${esc(s.service_ids.join(', '))}</span></p>
  ${stats([['Scheduled distance',`${km(s.distance_km)} km${s.distance_missing?' · partial':''}`],['Trip running time',duration(s.running_s)],['Block elapsed span',duration(s.span_s),'span'],['Gaps between trips',duration(s.gaps_s),'gaps']])}
+ ${liveSection.blockDetail(id,$('date').value)}
  ${timeLegend()}
  ${note.length?`<div class="notice">${esc(note.join(' '))}</div>`:''}${mapSection()}${timeline}
  <h3>Trip sequence</h3><div class="table-wrap"><table><thead><tr><th>Trip / route</th><th>From / to</th><th>Departure / arrival</th><th>Distance · km</th><th>Duration</th><th>Gap before</th></tr></thead><tbody>${data.trips.map((t,i)=>{
@@ -142,6 +146,7 @@ async function showTrip(id){
  openDetail(`Trip ${id}`,`ROUTE ${t.route_label} · ${t.trip_headsign||t.route_name||'SCHEDULED TRIP'}`,`
  ${currentBlock?`<button class="back-link" data-block="${esc(currentBlock)}">Back to block ${esc(currentBlock)}</button>`:''}
  ${stats([['Scheduled distance',`${km(t.distance_km)} km`],['Trip duration',duration(t.duration_s)],['First departure',clock(t.start)],['Last arrival',clock(t.end)]])}
+ ${liveSection.detail(id,$('date').value)}
  ${mapSection()}
  <dl class="metadata"><dt>Block ID</dt><dd>${t.block_id?`<button class="record-link" data-block="${esc(t.block_id)}">${esc(t.block_id)}</button>`:'Unassigned'}</dd><dt>Service ID</dt><dd class="code">${esc(t.service_id)}</dd><dt>Shape ID</dt><dd class="code">${esc(t.shape_id||'Not supplied')}</dd><dt>Distance calculation</dt><dd>${esc(last?.shape_dist_traveled??'missing')} − ${esc(first?.shape_dist_traveled??'missing')} = ${t.raw_distance==null?'unavailable':num(t.raw_distance,3)} raw units. ${esc(meta.units)} assumed.${t.distance_km!=null?` Result: ${km(t.distance_km)} km.`:''}</dd></dl>
  <h3>Stop times · numeric sequence order</h3><div class="table-wrap"><table><thead><tr><th>Sequence</th><th>Stop / coordinates</th><th>Arrival</th><th>Departure</th><th>Cumulative distance · ${esc(meta.units)}</th><th>From previous · km</th><th>Timepoint</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${esc(r.stop_sequence)}</td><td><button class="record-link" data-map-stop="${i}">${esc(r.stop_id)}</button><span class="cell-secondary" data-stop-name="${i}"></span><span class="cell-secondary code" data-stop-location="${i}">Loading coordinates…</span></td><td class="code">${esc(r.arrival_time||'—')}</td><td class="code">${esc(r.departure_time||'—')}</td><td class="numeric">${esc(r.shape_dist_traveled||'missing')}</td><td class="numeric">${i===0?'—':deltas[i]==null?'Unavailable':num(deltas[i],3)}</td><td>${esc(r.timepoint||'—')}</td></tr>`).join('')}</tbody></table></div>`);
@@ -150,10 +155,16 @@ async function showTrip(id){
 }
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
  view=button.dataset.view;offset=0;currentBlock=null;
+ $('workspace').hidden=false;$('live-section').hidden=true;liveSection.setActive(false);
  document.querySelectorAll('.portal-nav button').forEach(b=>b.classList.toggle('active',b===button));
  const [title,table]=titles[view];$('view-title').textContent=title;$('table-title').textContent=table;
  query();
 }));
+$('live-button').addEventListener('click',()=>{
+ $('workspace').hidden=true;$('live-section').hidden=false;
+ document.querySelectorAll('.portal-nav button').forEach(b=>b.classList.toggle('active',b.id==='live-button'));
+ liveSection.setActive(true);
+});
 for(const id of ['date','route','sort'])$(id).addEventListener('change',()=>{offset=0;currentBlock=null;query();});
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;currentBlock=null;query();},250);});
 $('previous').addEventListener('click',()=>{offset=Math.max(0,offset-LIMIT);query();});
@@ -162,7 +173,7 @@ document.addEventListener('click',event=>{const b=event.target.closest('[data-bl
 $('detail-dialog').addEventListener('close',()=>{detailRequest++;detailGeneration++;journeyMap?.destroy();journeyMap=null;currentBlock=null;});
 $('export').addEventListener('click',async event=>{event.preventDefault();try{await portalData.export(params());}catch(e){showError(e);}});
 async function initialize(){
- try{const manifest=await portalData.initialize();await loadMeta();
+ try{const manifest=await portalData.initialize();await loadMeta();liveSection.initialize();$('live-button').disabled=false;
  const retrieved=manifest.meta.source.retrieved_at||manifest.generated_at;
  $('snapshot-updated').textContent=`Retrieved ${new Date(retrieved).toLocaleString(undefined,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'})} UTC`;
  }catch(e){showError(e);$('snapshot-updated').textContent='Feed snapshot not available';}

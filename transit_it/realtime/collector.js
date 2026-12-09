@@ -43,7 +43,8 @@ async function merge(env,partition,now){
   selected.push({kind:f.kind,r,date,key,bucket:shard(key)});
  }
  const buckets=[partition*4,partition*4+1,partition*4+2,partition*4+3];
- const existing=await env.DB.prepare('SELECT service_date,bucket,payload FROM rt_state WHERE service_date>=? AND bucket IN (?,?,?,?)').bind(day(now-2*86400),...buckets).all();
+ const dates=[...new Set(selected.map(r=>r.date))];if(!dates.length)return {ok:true,partition,buckets:0};
+ const existing=await env.DB.prepare('SELECT service_date,bucket,payload FROM rt_state WHERE service_date IN ('+dates.map(()=>'?').join(',')+') AND bucket IN (?,?,?,?)').bind(...dates,...buckets).all();
  const documents=new Map(existing.results.map(row=>[row.service_date+':'+row.bucket,{date:row.service_date,bucket:row.bucket,trips:JSON.parse(row.payload)}]));
  const changed=new Set();
  for(const {kind,r,date,key,bucket} of selected){

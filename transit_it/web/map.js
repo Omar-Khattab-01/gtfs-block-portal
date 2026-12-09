@@ -6,7 +6,7 @@ const colors=['#bd202d','#126cba','#27804b','#8056b3','#c15b05','#007d87','#ae35
 export function mapSection(){return '<section class="journey-map-section" aria-label="Trip map"><h3>Trip map</h3><div id="map-status" class="muted" role="status">Loading stop locations and route shapes…</div><div id="map-controls"></div><div id="journey-map" class="journey-map" hidden aria-label="Interactive map of scheduled trips"></div><div id="map-legend" class="map-legend"></div></section>';}
 export class JourneyMap{
  constructor(entries,units,failed=0,onTrip=()=>{}){
-  this.onTrip=onTrip;this.entries=entries;this.units=units;this.failed=failed;this.routeColors=new Map([...new Set(entries.map(e=>e.trip.route_label))].map((r,i)=>[r,colors[i%colors.length]]));this.selected=entries.length===1?'0':'all';this.markers=new Map();
+  this.onTrip=onTrip;this.entries=entries;this.units=units;this.failed=failed;this.routeColors=new Map([...new Set(entries.map(e=>e.trip.route_label))].map((r,i)=>[r,colors[i%colors.length]]));this.selected=entries.length===1?'0':'all';this.markers=new Map();this.vehicles=[];
   const container=document.getElementById('journey-map');container.hidden=false;
   const controls=document.getElementById('map-controls');
   controls.innerHTML=`<div class="map-toolbar"><label>Show on map <select id="map-trip" aria-label="Show on map">${entries.length>1?'<option value="all">All trips in this block</option>':''}${entries.map((e,i)=>`<option value="${i}">${i+1}. Route ${escape(e.trip.route_label)} · ${escape(e.trip.trip_id)} · ${escape(e.stops[0]?.departure_time||'')}</option>`).join('')}</select></label><label class="map-check"><input type="checkbox" id="map-distances" ${entries.length===1?'checked':''}> Stop distances</label><button class="button small" id="map-fit">Fit trips</button></div><p class="map-caption">Click a stop for coordinates, times, and distance from the previous stop. Select a trip to see numbered stops. Zoom in for distance labels. Solid lines follow GTFS shapes; dashed lines connect stops where a shape is unavailable.</p>`;
@@ -62,6 +62,12 @@ export class JourneyMap{
     this.markers.set(`${i}:${j}`,marker);
    });
   }
+  for(const vehicle of this.vehicles){
+   if(!selected.some(({entry})=>entry.trip.trip_id===vehicle.trip_id)||vehicle.lat==null||vehicle.lon==null)continue;
+   const point=[vehicle.lat,vehicle.lon];bounds.push(point);
+   const marker=L.circleMarker(point,{radius:10,color:'#fff',weight:3,fillColor:'#146db5',fillOpacity:1}).addTo(this.layer);
+   marker.bindPopup(`<strong>Live vehicle ${escape(vehicle.vehicle_id)}</strong><div>Trip ${escape(vehicle.trip_id)}</div><div>Measured ${escape(new Date(vehicle.timestamp*1000).toLocaleTimeString())}</div>`);
+  }
   this.bounds=bounds;
   const messages=[this.selected==='all'?`${selected.length} trips shown. Choose any trip in the list to inspect its stops.`:`${selected[0].entry.stops.length} stops · ${distance(selected[0].entry.trip.distance_km)}`];
   if(missing)messages.push(`${missing} stop visits have no coordinates.`);
@@ -72,6 +78,7 @@ export class JourneyMap{
   document.querySelectorAll('[data-map-trip]').forEach(b=>b.setAttribute('aria-pressed',String(this.selected===b.dataset.mapTrip)));
   if(refit)this.fit();
  }
+ setVehicles(vehicles){this.vehicles=vehicles;this.draw(false);}
  fit(){if(this.bounds.length)this.map.fitBounds(this.bounds,{padding:[32,32],maxZoom:16});}
  focusStop(index){if(this.selected==='all')this.choose(0);const marker=this.markers.get(`${this.selected}:${index}`);if(marker){this.map.setView(marker.getLatLng(),Math.max(15,this.map.getZoom()));marker.openPopup();document.getElementById('journey-map').scrollIntoView({behavior:'smooth',block:'center'});}}
  destroy(){this.map.remove();}
