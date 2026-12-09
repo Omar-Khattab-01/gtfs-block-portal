@@ -42,8 +42,8 @@ jobs:
           PY
       - name: Apply schema and deploy the private collector and read-only API
         run: |
-          npx --yes wrangler@4.151.0 d1 execute route-block-live-history --remote --config transit_it/realtime/wrangler.jsonc --file transit_it/realtime/schema.sql --yes
-          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/slices.wrangler.jsonc
+          npx --yes wrangler@4.172.1 d1 execute route-block-live-history --remote --config transit_it/realtime/wrangler.jsonc --file transit_it/realtime/schema.sql --yes
+          npx --yes wrangler@4.172.1 deploy --config transit_it/realtime/slices.wrangler.jsonc
           # The API accepts both feed layouts before the collector writes the new one.
-          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/wrangler.jsonc
-          npx --yes wrangler@4.151.0 deploy --config transit_it/realtime/collector.wrangler.jsonc
+          npx --yes wrangler@4.172.1 deploy --config transit_it/realtime/wrangler.jsonc
+          npx --yes wrangler@4.172.1 deploy --config transit_it/realtime/collector.wrangler.jsonc
