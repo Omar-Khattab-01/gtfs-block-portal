@@ -113,12 +113,14 @@ export default {
   }
   if(u.pathname==='/vehicles'){
    const date=u.searchParams.get('date')||'';if(date&&!validDate(date))return json({error:'Choose a valid report date'},400);
+   const start=u.searchParams.get('start')||date,end=u.searchParams.get('end')||date;
+   if((start||end)&&(!validDate(start)||!validDate(end)||start>end||date&&(start!==date||end!==date)))return json({error:'Choose a valid reporting period'},400);
    const vehicle=u.searchParams.get('vehicle')||'',cursor=u.searchParams.get('cursor')||'';let boundary=null;
    if(vehicle.length>200||/[\x00-\x1f]/.test(vehicle))return json({error:'Invalid vehicle ID'},400);
    if(cursor){try{boundary=JSON.parse(cursor);if(!Array.isArray(boundary)||boundary.length!==2||!validDate(boundary[0])||typeof boundary[1]!=='string'||boundary[1].length>400)throw Error();}catch{return json({error:'Invalid history cursor'},400);}}
    try{
     const clauses=[],args=[];
-    if(date){clauses.push('start_date<=? AND end_date>=?');args.push(date,date);}
+    if(start){clauses.push('start_date<=? AND end_date>=?');args.push(end,start);}
     if(vehicle){clauses.push('vehicle_id=?');args.push(vehicle);}
     if(boundary){clauses.push('(end_date<? OR (end_date=? AND outing_id<?))');args.push(boundary[0],boundary[0],boundary[1]);}
     const archiveQuery=env.DB.prepare('SELECT payload,end_date,outing_id FROM rt_outings'+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY end_date DESC,outing_id DESC LIMIT 501').bind(...args);
@@ -127,7 +129,7 @@ export default {
     const [state,metadata,archive]=await Promise.all([cursor?{results:[]}:stateQuery.all(),cursor?{results:[]}:env.DB.prepare(metadataSQL+" WHERE id IN ('feed:vp','vehicle_tracking','outing_tracking','collection','vehicle_collection')").all(),archiveQuery.all()]);
     const meta={};for(const r of metadata.results){const data=JSON.parse(r.payload);meta[r.id==='feed:vp'?'vp':r.id]=data;}
     const last=archive.results[499],next=archive.results.length>500?JSON.stringify([last.end_date,last.outing_id]):null;
-    return new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"history_limited":false,"next_cursor":'+JSON.stringify(next)+',"report_date":'+JSON.stringify(date)+',"archived":['+archive.results.slice(0,500).map(row=>row.payload).join(',')+'],"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}});
+    return new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"history_limited":false,"next_cursor":'+JSON.stringify(next)+',"report_date":'+JSON.stringify(date)+',"report_start":'+JSON.stringify(start)+',"report_end":'+JSON.stringify(end)+',"archived":['+archive.results.slice(0,500).map(row=>row.payload).join(',')+'],"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}});
    }catch{return json({error:'Vehicle visibility is temporarily unavailable'},503);}
   }
   const date=u.searchParams.get('date')||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());

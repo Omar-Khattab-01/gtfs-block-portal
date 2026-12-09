@@ -1,5 +1,11 @@
 import test from 'node:test';
+import {failureReason} from '../realtime/failure.mjs';
 import assert from 'node:assert/strict';
+test('Failure diagnostics retain database causes without recording payloads',()=>{
+ assert.match(failureReason(Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.')),/overloaded/);
+ assert.equal(failureReason(Error('unexpected private payload 45.123 -75.123')),'Error');
+ assert.equal(failureReason(Error('D1_ERROR: malformed value "private input"')),'D1_ERROR: malformed value [value]');
+});
 import {routeProgress,localDate} from '../web/outing-math.mjs';
 import {tripBucket} from '../realtime/route-context.mjs';
 import worker,{collect,waitForVehicleCapture,calendarBoundary} from '../realtime/worker.js';

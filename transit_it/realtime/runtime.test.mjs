@@ -96,8 +96,8 @@ test('Dispatcher continues vehicle capture when the static schedule manifest is 
   }
   for(const [bucket,document] of historical)await db.prepare('INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?,?,?)').bind(bucket,JSON.stringify(document),now-60).run();
   const api=await mf.getWorker('api');
-  await api.scheduled({scheduledTime:Date.now(),cron:'* * * * *'});
-  await (await mf.getWorker('secondary')).scheduled({scheduledTime:Date.now(),cron:'* * * * *'});
+  await api.scheduled({scheduledTime:now*1000,cron:'* * * * *'});
+  await (await mf.getWorker('secondary')).scheduled({scheduledTime:now*1000,cron:'* * * * *'});
   let collected;for(let n=0;n<100;n++){collected=await db.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(collected)break;await new Promise(resolve=>setTimeout(resolve,30));}
   assert.ok(collected,'Scheduled dispatcher completed');const status=JSON.parse(collected.payload);assert.match(status.schedule_error,/Vehicle visibility continues/);assert.equal(status.partitions.length,12);
   const p=await (await api.fetch('https://api.test/vehicles')).json();const records=p.shards.flatMap(d=>Object.values(d.vehicles));assert.equal(records.length,2);assert.equal(records.find(v=>v.vehicle_id==='UNASSIGNED').present,true);assert.equal(records.find(v=>v.vehicle_id==='EXPIRED'),undefined);const kept=records.find(v=>v.vehicle_id==='KEPT');assert.deepEqual(kept.seen_dates,[localDate(now-2*86400)]);assert.equal(kept.activity.outings.length,0);assert.equal(kept.activity.healthy_absence_s,900);
@@ -135,6 +135,10 @@ test('Hybrid route assets produce persisted vehicle outing revenue estimates thr
   assert.equal(archived.archived.length,1);assert.equal(archived.archived[0].outing.end_at,now-960);assert.equal(archived.archived[0].vehicle_id,'0042');
   assert.equal(archived.shards.flatMap(d=>Object.values(d.vehicles))[0].activity.outings.length,0);assert.equal((await db.prepare('SELECT count(*) AS n FROM rt_outings').first()).n,1);
   assert.equal((await api.fetch('https://api.test/vehicles?date=2026-02-31')).status,400);
+  assert.equal((await api.fetch('https://api.test/vehicles?start=2026-12-09&end=2026-12-08')).status,400);
+  assert.equal((await api.fetch('https://api.test/vehicles?start=2026-12-08')).status,400);
+  const range=await (await api.fetch('https://api.test/vehicles?start='+localDate(now-960)+'&end='+localDate(now))).json();assert.equal(range.archived.length,1);assert.equal(range.report_start,localDate(now-960));assert.equal(range.report_end,localDate(now));
+  const outside=await (await api.fetch('https://api.test/vehicles?start=2000-01-01&end=2000-01-02')).json();assert.equal(outside.archived.length,0);
   const inserts=Array.from({length:501},(_,i)=>db.prepare('INSERT INTO rt_outings(outing_id,vehicle_id,start_date,end_date,payload) VALUES (?,?,?,?,?)').bind('page'+String(i).padStart(4,'0'),'4001',date,date,JSON.stringify({vehicle_id:'4001',outing:{outing_id:'page'+String(i).padStart(4,'0')}})));
   for(let offset=0;offset<inserts.length;offset+=50)await db.batch(inserts.slice(offset,offset+50));
   const page1=await (await api.fetch('https://api.test/vehicles?vehicle=4001')).json();assert.equal(page1.archived.length,500);assert.ok(page1.next_cursor);

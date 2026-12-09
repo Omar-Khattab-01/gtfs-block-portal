@@ -3,6 +3,7 @@ import {normalizeFeed,serviceDate,instanceKey,shard,mergeObservation} from './fe
 import {applyVehicleSnapshot,sourceIsFresh} from './vehicles.mjs';
 import {routeContext} from './route-context.mjs';
 import {hotVehicleSQL,restoredBucketSQL,archiveInsertSQL} from './history-storage.mjs';
+import {failureReason} from './failure.mjs';
 const URLs={vp:'https://nextrip-public-api.azure-api.net/octranspo/gtfs-rt-vp/beta/v1/VehiclePositions',tu:'https://nextrip-public-api.azure-api.net/octranspo/gtfs-rt-tp/beta/v1/TripUpdates'};
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 const dayFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -168,6 +169,6 @@ export default {
    if(u.pathname==='/merge'&&Number.isInteger(part)&&part>=0&&part<4)return json(await merge(env,part,now));
    if(u.pathname==='/vehicles'&&Number.isInteger(part)&&part>=0&&part<16)return json(await mergeVehicles(env,part,now));
    return json({error:'Not found'},404);
-  }catch{return json({error:'Realtime collection failed; previous observations retained'},503);}
+  }catch(error){console.error('Private collection failed:',failureReason(error));return json({error:'Realtime collection failed; previous observations retained'},503);}
  }
 };
