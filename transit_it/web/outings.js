@@ -1,4 +1,5 @@
 import {outingTotals,localDate,splitDays} from './outing-math.mjs';
+import {periodLabel,vehicleHours} from './report-period.mjs';
 import {elapsed} from './vehicle-status.mjs';
 import {vehicleMatches,drawTrace} from './trace.mjs';
 import {outingTrace} from './history-model.mjs';
@@ -7,16 +8,16 @@ const time=t=>t==null?'—':new Date(t*1000).toLocaleString(undefined,{timeZone:
 const km=(n,available=true)=>available?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
 const coords=p=>p?`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`:'Location unavailable';
 const status=(o,v)=>o.end_at?'Ended':v.status==='unknown'?'Feed unavailable':v.status==='absent'?'Not currently in feed':'In feed';
-export function outingRows(vehicles,{date='',search='',state='all'}={}){
+export function outingRows(vehicles,{date='',period=null,search='',state='all'}={}){
  const rows=[];search=search.toLowerCase();
  for(const vehicle of vehicles){
   if(state!=='all'&&vehicle.status!==state)continue;
   for(const outing of vehicle.activity?.outings||[]){
    const end=outing.end_at??outing.last_seen_at;
-   if(date&&(localDate(outing.start_at)>date||localDate(end)<date))continue;
+   if(period?(period.end&&localDate(outing.start_at)>period.end||period.start&&localDate(end)<period.start):date&&(localDate(outing.start_at)>date||localDate(end)<date))continue;
    const trips=Object.values(outing.trips||{});
    if(!vehicleMatches(vehicle,search))continue;
-   rows.push({vehicle,outing,totals:outingTotals(outing,date)});
+   rows.push({vehicle,outing,totals:outingTotals(outing,period||date)});
   }
  }return rows.sort((a,b)=>b.outing.start_at-a.outing.start_at||a.vehicle.vehicle_id.localeCompare(b.vehicle.vehicle_id,undefined,{numeric:true}));
 }
@@ -26,23 +27,24 @@ export function vehicleTotals(rows){
  return [...groups.values()].sort((a,b)=>b.totals.total_km-a.totals.total_km||a.vehicle.vehicle_id.localeCompare(b.vehicle.vehicle_id,undefined,{numeric:true}));
 }
 export class OutingReport{
- constructor(vehicles,payload,data,openVehicle){this.vehicles=vehicles;this.payload=payload;this.data=data;this.openVehicle=openVehicle;this.map=null;this.mapGeneration=0;}
+ constructor(vehicles,payload,data,openVehicle,period=()=>({start:$('vehicles-date').value,end:$('vehicles-date').value})){this.period=period;this.vehicles=vehicles;this.payload=payload;this.data=data;this.openVehicle=openVehicle;this.map=null;this.mapGeneration=0;}
  initialize(){
   $('outings-results').addEventListener('click',e=>{const vehicle=e.target.closest('[data-history-vehicle]');if(vehicle){this.openVehicle(vehicle.dataset.historyVehicle);return;}const b=e.target.closest('[data-outing-index]');if(b)this.open(this.rows()[Number(b.dataset.outingIndex)]);});
   $('outings-export').addEventListener('click',e=>{e.preventDefault();this.export().catch(error=>{document.getElementById('vehicles-message').textContent=error.message;document.getElementById('vehicles-message').hidden=false;});});
   $('outing-dialog').addEventListener('close',()=>{this.mapGeneration++;this.map?.remove();this.map=null;});
  }
- rows(){if(this.payload()?.report_date!=null&&this.payload().report_date!==$('vehicles-date').value)return [];return outingRows(this.vehicles(),{date:$('vehicles-date').value,search:$('vehicles-search').value.trim(),state:$('vehicles-state').value});}
+ rows(){const period=this.period(),p=this.payload();if(!period)return [];if(p&&(p.report_start??p.report_date)!==period.start||p&&(p.report_end??p.report_date)!==period.end)return [];return outingRows(this.vehicles(),{period,search:$('vehicles-search').value.trim(),state:$('vehicles-state').value});}
  render(){
   const view=$('vehicles-report').value,presence=view==='presence';
   $('presence-panel').hidden=!presence;$('presence-metrics').hidden=!presence;$('outings-panel').hidden=presence;$('outing-metrics').hidden=presence;
   if(presence)return;
+  const period=this.period(),payload=this.payload(),pending=Boolean(period&&(!payload||(payload.report_start??payload.report_date)!==period.start||(payload.report_end??payload.report_date)!==period.end));
   const rows=this.rows(),groups=vehicleTotals(rows),total=groups.reduce((a,g)=>{for(const k of Object.keys(a))a[k]+=g.totals[k];return a;},{total_km:0,revenue_km:0,revenue_s:0,missing_s:0,pairs:0});
   $('outings-km').textContent=km(total.total_km,total.pairs>0);$('outings-revenue-km').textContent=km(total.revenue_km,total.pairs>0);
-  $('outings-revenue-hours').textContent=total.pairs?elapsed(total.revenue_s):'—';$('outings-missing').textContent=elapsed(total.missing_s);
+  $('outings-revenue-hours').textContent=total.pairs?vehicleHours(total.revenue_s):'—';$('outings-missing').textContent=pending?'—':vehicleHours(total.missing_s);
   const meta=this.payload()?.meta?.outing_tracking;
   $('outings-started').textContent=meta?`Activity distance collection started ${time(meta.started_at)}. Earlier visibility records cannot reconstruct mileage.`:'Waiting for the first outing collection.';
-  $('outings-count').textContent=`${groups.length.toLocaleString()} distinct vehicles · ${rows.length.toLocaleString()} activity periods · ${$('vehicles-date').value||'all retained dates'}${$('vehicles-date').value?' · figures allocated to this date; overnight activity periods remain together':''}`;
+  $('outings-count').textContent=pending?`Loading ${periodLabel(period)}…`:`${groups.length.toLocaleString()} distinct vehicles · ${rows.length.toLocaleString()} activity periods · ${this.period()?periodLabel(this.period()):'Choose a reporting period'} · Ottawa calendar dates · figures allocated to this period; overnight activity stays together`;
   $('outings-table-title').textContent=view==='totals'?'Accumulated mileage by vehicle':'Bus activity periods';
   const list=view==='totals'?groups:rows;
   $('outings-results').dataset.report=view;
@@ -53,7 +55,7 @@ export class OutingReport{
    const name=esc(v.vehicle_label||v.vehicle_id),stats=`<td class="numeric">${km(t.total_km,t.pairs>0)}<span class="cell-secondary">${t.pairs?`${km(t.shape_km)} route / ${km(t.gps_km)} GPS`:"No accepted measurement pairs"}</span></td><td class="numeric">${km(t.revenue_km,t.pairs>0)}<span class="cell-secondary">${t.pairs?`${km(t.unclassified_km)} km unclassified`:"Classification unavailable"}</span></td><td class="numeric">${t.pairs?elapsed(t.observed_s):'—'}</td><td class="numeric">${t.pairs?elapsed(t.revenue_s):'—'}<span class="cell-secondary">${t.pairs?`${elapsed(t.other_s)} other / unclassified`:"Observed hours unavailable"}</span></td><td class="numeric">${elapsed(t.missing_s)}<span class="cell-secondary">${t.missing_s>0?"Distance unknown for gaps":"No time gap recorded"}</span></td>`;
    if(view==='totals')return `<tr><td class="code"><button class="record-link" data-history-vehicle="${esc(v.vehicle_id)}">${name}</button></td><td>${r.outings} ${r.outings===1?"period":"periods"}<span class="cell-secondary">${esc(v.label)}</span></td>${stats}<td>${time(v.last_seen_at)}</td></tr>`;
    return `<tr><td class="code"><button class="record-link" data-history-vehicle="${esc(v.vehicle_id)}">${name}</button><span class="cell-secondary">${localDate(o.start_at)!==localDate(o.end_at??o.last_seen_at)?'Overnight activity':''}</span></td><td>${time(o.start_at)}<span class="cell-secondary">${o.end_at?time(o.end_at):'Last seen '+time(o.last_seen_at)}</span></td><td>${esc(status(o,v))}<span class="cell-secondary">${o.initial_partial?'Initial capture · start may be missing':''}${o.continuity_uncertain?' · Continuity uncertain':''}</span></td>${stats}<td class="code">${coords(o.start_position)}<span class="cell-secondary">${coords(o.last_position)}</span></td><td><button class="record-link" data-outing-index="${i}">View methods</button></td></tr>`;
-  }).join('')||'<tr><td class="empty" colspan="10">No activity periods match this selection. Mileage requires at least two valid GPS measurements.</td></tr>';
+  }).join('')||`<tr><td class="empty" colspan="10">${pending?'Loading the selected reporting period…':'No activity periods match this selection. Mileage requires at least two valid GPS measurements.'}</td></tr>`;
   $('outings-page').textContent=list.length?`${list.length.toLocaleString()} rows · all matching records shown`:'No records';
  }
  async open(row){
@@ -74,8 +76,8 @@ export class OutingReport{
  }
 
  async export(){
-  const date=$('vehicles-date').value,mode=$('vehicles-report').value,rows=this.rows();
-  const values=mode==='totals'?vehicleTotals(rows).map(g=>({vehicle_id:g.vehicle.vehicle_id,vehicle_label:g.vehicle.vehicle_label,report_date:date||'All retained dates',report_limited:Boolean(this.payload()?.history_limited),activity_periods:g.outings,...this.exportTotals(g.totals)})):rows.map(({vehicle:v,outing:o,totals:t})=>({vehicle_id:v.vehicle_id,vehicle_label:v.vehicle_label,activity_period_id:o.outing_id,report_date:date||'All retained dates',report_limited:Boolean(this.payload()?.history_limited),first_observed_ottawa:time(o.start_at),last_observed_at_end_ottawa:o.end_at?time(o.end_at):null,last_seen_ottawa:time(o.last_seen_at),activity_status:status(o,v),start_latitude:o.start_position?.lat,start_longitude:o.start_position?.lon,last_latitude:o.last_position?.lat,last_longitude:o.last_position?.lon,last_position_ottawa:time(o.last_position?.timestamp),...this.exportTotals(t),initial_capture_partial:o.initial_partial,continuity_uncertain:o.continuity_uncertain,trips:Object.values(o.trips).map(t=>t.trip_id),blocks:[...new Set(Object.values(o.trips).map(t=>t.block_id).filter(Boolean))],boundary_method:'Based on feed visibility; does not confirm garage departure or return'}));
+  const period=this.period();if(!period)throw Error('Choose a valid reporting period');const date=periodLabel(period),mode=$('vehicles-report').value,rows=this.rows();
+  const values=mode==='totals'?vehicleTotals(rows).map(g=>({vehicle_id:g.vehicle.vehicle_id,vehicle_label:g.vehicle.vehicle_label,report_period_start:period.start||null,report_period_end:period.end||null,report_timezone:'America/Toronto',report_limited:Boolean(this.payload()?.history_limited),activity_periods:g.outings,...this.exportTotals(g.totals)})):rows.map(({vehicle:v,outing:o,totals:t})=>({vehicle_id:v.vehicle_id,vehicle_label:v.vehicle_label,activity_period_id:o.outing_id,report_period_start:period.start||null,report_period_end:period.end||null,report_timezone:'America/Toronto',report_limited:Boolean(this.payload()?.history_limited),first_observed_ottawa:time(o.start_at),last_observed_at_end_ottawa:o.end_at?time(o.end_at):null,last_seen_ottawa:time(o.last_seen_at),activity_status:status(o,v),start_latitude:o.start_position?.lat,start_longitude:o.start_position?.lon,last_latitude:o.last_position?.lat,last_longitude:o.last_position?.lon,last_position_ottawa:time(o.last_position?.timestamp),...this.exportTotals(t),initial_capture_partial:o.initial_partial,continuity_uncertain:o.continuity_uncertain,trips:Object.values(o.trips).map(t=>t.trip_id),blocks:[...new Set(Object.values(o.trips).map(t=>t.block_id).filter(Boolean))],boundary_method:'Based on feed visibility; does not confirm garage departure or return'}));
   if(!values.length)return;
   const {excelBytes}=await import('./export.mjs'),bytes=excelBytes(values,Object.keys(values[0]),mode==='totals'?'Vehicle totals':'Bus activity periods'),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`vehicle-${mode==='outings'?'activity-periods':mode}-${date||'all-dates'}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }

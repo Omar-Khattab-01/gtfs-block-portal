@@ -1,4 +1,5 @@
 import {visibility,elapsed} from './vehicle-status.mjs';
+import {reportPeriod,periodContains,periodLabel} from './report-period.mjs';
 import {OutingReport} from './outings.js';
 import {VehicleHistory} from './vehicle-history.js';
 import {vehicleHistory} from './vehicle-data.mjs';
@@ -7,15 +8,17 @@ const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,
 const time=s=>s==null?'—':new Date(s*1000).toLocaleString(undefined,{timeZone:'America/Toronto',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const day=s=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s*1000));
 export class VehicleSection{
- constructor(data){this.data=data;this.active=false;this.payload=null;this.offset=0;this.version=0;this.map=null;this.timer=null;this.clock=null;this.history=new VehicleHistory(data);this.outings=new OutingReport(()=>this.reportRows(),()=>this.payload,data,id=>this.history.open(id));}
+ constructor(data){this.data=data;this.active=false;this.payload=null;this.offset=0;this.version=0;this.map=null;this.timer=null;this.clock=null;this.history=new VehicleHistory(data);this.outings=new OutingReport(()=>this.reportRows(),()=>this.payload,data,id=>this.history.open(id),()=>this.period());}
  initialize(){
-  this.initializeTableScroll();this.history.initialize();this.outings.initialize();$('vehicles-date').value=day(Date.now()/1000);
-  for(const id of ['vehicles-state','vehicles-date','vehicles-report'])$(id).addEventListener('change',()=>{this.offset=0;this.outings.offset=0;if(id==='vehicles-date')this.refresh();this.render();});
+  this.initializeTableScroll();this.history.initialize();this.outings.initialize();$('vehicles-date').value=day(Date.now()/1000);$('vehicles-end-date').value=$('vehicles-date').value;this.updatePeriodFields();
+  for(const id of ['vehicles-state','vehicles-date','vehicles-end-date','vehicles-period','vehicles-report'])$(id).addEventListener('change',()=>{this.offset=0;this.outings.offset=0;if(['vehicles-date','vehicles-end-date','vehicles-period'].includes(id)){this.updatePeriodFields();this.refresh();}this.render();});
   $('vehicles-search').addEventListener('input',()=>{this.offset=0;this.outings.offset=0;this.render();});
-  $('vehicles-clear-date').addEventListener('click',()=>{$('vehicles-date').value='';this.offset=0;this.outings.offset=0;this.refresh();this.render();});
+
   $('vehicles-export').addEventListener('click',event=>{event.preventDefault();this.export().catch(e=>this.message(e.message));});
   $('vehicles-results').addEventListener('click',event=>{const button=event.target.closest('[data-vehicle-index]');if(button){const row=this.selection()[Number(button.dataset.vehicleIndex)];if(row)this.history.open(row.vehicle_id);}});
  }
+ period(){try{return reportPeriod($('vehicles-period').value,$('vehicles-date').value,$('vehicles-end-date').value);}catch{return null;}}
+ updatePeriodFields(){const custom=$('vehicles-period').value==='custom';$('vehicles-date-fields').hidden=!custom;}
  initializeTableScroll(){
   for(const id of ['outings-results','vehicles-results']){
    const table=$(id),viewport=table.parentElement,tools=document.querySelector(`[data-scroll-tools="${id}"]`),buttons=[...tools.querySelectorAll('button')];
@@ -25,12 +28,12 @@ export class VehicleSection{
   }
   $('vehicles-report').addEventListener('change',()=>{for(const id of ['outings-results','vehicles-results'])$(id).parentElement.scrollLeft=0;});
  }
- setActive(active){this.active=active;clearTimeout(this.timer);clearInterval(this.clock);if(active){this.fitted=false;this.refresh();this.clock=setInterval(()=>this.render(),10000);}else{this.version++;this.abort?.abort();this.map?.remove();this.map=null;}}
+ setActive(active){this.active=active;clearTimeout(this.timer);clearInterval(this.clock);if(active){this.fitted=false;this.refresh();this.clock=setInterval(()=>{const p=this.period();if($('vehicles-period').value==='today'&&p&&this.payload?.report_start!==p.start)this.refresh();else this.render();},10000);}else{this.version++;this.abort?.abort();this.map?.remove();this.map=null;}}
  message(text){$('vehicles-message').textContent=text;$('vehicles-message').hidden=!text;}
  async refresh(){
-  if(!this.active)return;clearTimeout(this.timer);this.abort?.abort();this.abort=new AbortController();const version=++this.version,date=$('vehicles-date').value;
+  if(!this.active)return;clearTimeout(this.timer);this.abort?.abort();this.abort=new AbortController();const version=++this.version,period=this.period();if(!period){this.message('Choose a valid start and end date, with the end on or after the start.');this.render();return;}
   try{
-   const payload=await vehicleHistory({date,signal:this.abort.signal});
+   const payload=await vehicleHistory({...period,signal:this.abort.signal});
    if(!this.active||version!==this.version)return;
    this.payload=payload;this.failed=false;this.render();
   }catch(error){if(!this.active||version!==this.version)return;this.failed=true;this.message(error.message+' Presence cannot be checked right now.');this.render();}
@@ -48,15 +51,15 @@ export class VehicleSection{
   }return [...rows.values()];
  }
  selection(){
-  const state=$('vehicles-state').value,date=$('vehicles-date').value,search=$('vehicles-search').value.trim().toLowerCase();
-  return this.rows().filter(r=>(state==='all'||r.status===state)&&(!date||r.seen_dates.includes(date))&&vehicleMatches(r,search))
+  const state=$('vehicles-state').value,period=this.period(),search=$('vehicles-search').value.trim().toLowerCase();
+  return this.rows().filter(r=>period&&(state==='all'||r.status===state)&&r.seen_dates.some(date=>periodContains(date,period))&&vehicleMatches(r,search))
    .sort((a,b)=>({present:0,absent:1,unknown:2}[a.status]-{present:0,absent:1,unknown:2}[b.status])||b.last_seen_at-a.last_seen_at||a.vehicle_id.localeCompare(b.vehicle_id,undefined,{numeric:true}));
  }
  render(){
   if(!this.active)return;
   const all=this.selection(),now=Math.floor(Date.now()/1000),today=day(now),feed=this.payload?.meta?.vp;
   const fresh=feed&&!feed.error&&!feed.stale&&now-feed.timestamp<=120&&feed.timestamp-now<=30&&now-feed.received_at<=120;
-  if(!this.failed){const notes=[];if(!fresh)notes.push('Feed status unavailable or stale. Vehicles are shown as status unknown, not as absent.');if(this.payload&&!this.payload.shards?.length)notes.push('Waiting for the first vehicle visibility collection.');if(feed?.unidentified)notes.push(`${feed.unidentified} source records have no vehicle ID and cannot be tracked.`);this.message(notes.join(' '));}
+  if(!this.failed){const notes=[];if(!this.period())notes.push('Choose a valid start and end date, with the end on or after the start.');if(!fresh)notes.push('Feed status unavailable or stale. Vehicles are shown as status unknown, not as absent.');if(this.payload&&!this.payload.shards?.length)notes.push('Waiting for the first vehicle visibility collection.');if(feed?.unidentified)notes.push(`${feed.unidentified} source records have no vehicle ID and cannot be tracked.`);this.message(notes.join(' '));}
   $('vehicles-updated').textContent=feed?`Feed checked ${time(feed.received_at)} · updates every minute`:'Connecting to vehicle observations…';
   $('vehicles-coverage').textContent=this.payload?.meta?.vehicle_tracking?.started_at?`Vehicle tracking started ${time(this.payload.meta.vehicle_tracking.started_at)}`:'';
   for(const [id,status] of [['vehicles-present','present'],['vehicles-absent','absent']])$(id).textContent=this.payload?all.filter(r=>r.status===status).length.toLocaleString():'—';
@@ -69,7 +72,7 @@ export class VehicleSection{
    const age=r.last?.timestamp?`${elapsed(now-r.last.timestamp)} old`:'Measurement time unavailable';
    return `<tr><td><button class="record-link" data-vehicle-index="${i}">${esc(r.vehicle_label||r.vehicle_id)}</button>${r.vehicle_label&&r.vehicle_label!==r.vehicle_id?`<span class="cell-secondary">Feed ID ${esc(r.vehicle_id)}</span>`:''}</td><td><span class="presence-flag ${r.status}">${esc(r.label)}</span>${r.status==='present'&&!r.position_fresh?'<span class="cell-secondary">GPS position is stale or unavailable</span>':''}</td><td>${time(r.first_seen_at)}</td><td>${time(r.last_seen_at)}</td><td class="numeric">${r.status==='present'?'—':elapsed(r.last_seen_age_s)}${r.status==='unknown'?'<span class="cell-secondary">Presence check unavailable</span>':''}</td><td class="code">${esc(location)}<span class="cell-secondary">GPS ${esc(age)}</span></td><td>${r.last?.route_id?`Route ${esc(this.route(r.last.route_id))}`:'No route assignment'}<span class="cell-secondary">${r.last?.trip_id?`Trip ${esc(r.last.trip_id)}`:'No trip assignment'}</span></td></tr>`;
   }).join('')||'<tr><td class="empty" colspan="7">No tracked vehicles match this selection.</td></tr>';
-  $('vehicles-count').textContent=`${all.length.toLocaleString()} ${all.length===1?'vehicle':'vehicles'} · last 7 calendar dates`;
+  $('vehicles-count').textContent=`${all.length.toLocaleString()} ${all.length===1?'vehicle':'vehicles'} · ${this.period()?periodLabel(this.period()):'Choose a reporting period'} · Ottawa`;
   $('vehicles-page').textContent=all.length?`${all.length.toLocaleString()} rows · all matching vehicles shown`:'No records';
   this.drawMap(all);
  }

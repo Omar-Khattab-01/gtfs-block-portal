@@ -48,8 +48,9 @@ export function routeProgress(profile,r,previous=null){
  return {km:best.km,total:profile.distance_km,timestamp:r.timestamp};
 }
 export function outingTotals(outing,date=''){
- const span=splitDays(outing.start_at,outing.end_at??outing.last_seen_at).filter(p=>!date||p.date===date).reduce((n,p)=>n+p.seconds,0);
+ const selected=day=>typeof date==='object'?(!date.start||day>=date.start)&&(!date.end||day<=date.end):!date||day===date;
+ const span=splitDays(outing.start_at,outing.end_at??outing.last_seen_at).filter(p=>selected(p.date)).reduce((n,p)=>n+p.seconds,0);
  const sums={shape_km:0,gps_km:0,revenue_km:0,observed_s:0,revenue_s:0,pairs:0};
- for(const [day,values] of Object.entries(outing.days||{}))if(!date||day===date)for(const key of Object.keys(sums))sums[key]+=values[key]||0;
+ for(const [day,values] of Object.entries(outing.days||{}))if(selected(day))for(const key of Object.keys(sums))sums[key]+=values[key]||0;
  return {...sums,total_km:sums.shape_km+sums.gps_km,unclassified_km:Math.max(0,sums.shape_km+sums.gps_km-sums.revenue_km),other_s:Math.max(0,sums.observed_s-sums.revenue_s),span_s:span,missing_s:Math.max(0,span-sums.observed_s)};
 }
