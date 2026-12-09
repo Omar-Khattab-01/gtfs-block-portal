@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeProgress,localDate} from '../web/outing-math.mjs';
 import {tripBucket} from '../realtime/route-context.mjs';
-import worker,{collect,waitForVehicleCapture} from '../realtime/worker.js';
+import worker,{collect,waitForVehicleCapture,calendarBoundary} from '../realtime/worker.js';
 import {applyVehicleSnapshot} from '../realtime/vehicles.mjs';
 import {execFileSync} from 'node:child_process';
 import {routeContext,matcherCell} from '../realtime/route-context.mjs';
@@ -58,7 +58,7 @@ test('The hot route lookup uses a matcher pack and retries unsuccessful geometry
 test('Dispatcher isolates terminated capture and partition invocations, continues all partitions and releases its lock',async()=>{
  const now=Math.floor(Date.now()/1000),calls=[],writes=[],original=globalThis.fetch;
  globalThis.fetch=async()=>new Response('Unavailable',{status:503});
- const db={prepare(sql){return {bind(...args){this.args=args;return this;},async first(){return sql.includes('RETURNING')?{id:1}:null;},async run(){writes.push([sql,this.args]);return {};}};}};
+ const db={prepare(sql){return {bind(...args){this.args=args;return this;},async first(){return sql.includes('RETURNING')?{id:1}:null;},async run(){writes.push([sql,this.args]);return {};}};},async batch(statements){return Promise.all(statements.map(s=>s.run()));}};
  const env={DB:db,COLLECTOR:{async fetch(url){calls.push(url);if(url.endsWith('kind=tu')||url.endsWith('/vehicles?partition=1'))throw Error('Worker exceeded CPU time limit');if(url.endsWith('/merge?partition=2'))return new Response('Failed',{status:503});return Response.json({ok:true});}}};
  try{await collect(env,now);}finally{globalThis.fetch=original;}
  assert.equal(calls.length,14);assert.ok(calls.at(-1).endsWith('partition=7'));
@@ -92,4 +92,7 @@ test('Cached Ottawa dates agree with exact formatting at midnight, fractional se
   const t=Date.parse(instant)/1000;
   for(const delta of [-60,-.001,0,.001,59.999,60])assert.equal(localDate(t+delta),exact.format(new Date((t+delta)*1000)));
  }
+});
+test('Daily retention uses Ottawa midnight including the 23/25-hour daylight-saving dates',()=>{
+ for(const [date,utc] of [['2026-12-09','2026-12-09T05:00:00Z'],['2026-03-08','2026-03-08T05:00:00Z'],['2026-03-09','2026-03-09T04:00:00Z'],['2026-11-01','2026-11-01T04:00:00Z'],['2026-11-02','2026-11-02T05:00:00Z']])assert.equal(calendarBoundary(date),Date.parse(utc)/1000);
 });

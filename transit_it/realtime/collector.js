@@ -130,11 +130,14 @@ async function mergeVehicles(env,partition,now){
  const row=await env.DB.prepare("SELECT json_remove(payload,'$.records','$.vehicle_buckets') AS metadata,json_extract(payload,?) AS records,CASE WHEN json_type(payload,'$.vehicle_buckets') IS NULL THEN json_extract(payload,'$.records') END AS legacy_records FROM rt_meta WHERE id='feed:vp'").bind('$.vehicle_buckets['+partition+']').first();
  const feed=row?{...JSON.parse(row.metadata),records:JSON.parse(row.records||row.legacy_records||'[]')}:null;
  if(!sourceIsFresh(feed,now))return {ok:true,partition,buckets:0,unavailable:true};
- const existing=await env.DB.prepare("SELECT json_remove(payload,'$.vehicles') AS metadata,(SELECT json_group_array(key) FROM json_each(v.payload,'$.vehicles')) AS ids FROM rt_vehicles v WHERE bucket=?").bind(partition).first();
+ const existing=await env.DB.prepare("SELECT json_remove(payload,'$.vehicles') AS metadata,(SELECT json_group_array(key) FROM json_each(v.payload,'$.vehicles') WHERE json_extract(value,'$.present')=1 OR coalesce(json_array_length(value,'$.activity.outings'),0)>0) AS ids FROM rt_vehicles v WHERE bucket=?").bind(partition).first();
  const previous=existing?JSON.parse(existing.metadata):null;
  if(previous?.snapshot_at>=feed.timestamp)return {ok:true,partition,buckets:0};
  const latest=new Map();for(const r of feed.records)if(r.vehicle_id&&shard(r.vehicle_id)===partition&&(!latest.has(r.vehicle_id)||(r.timestamp||0)>(latest.get(r.vehicle_id).timestamp||0)))latest.set(r.vehicle_id,r);
- const allIds=[...new Set([...JSON.parse(existing?.ids||'[]'),...latest.keys()])].sort(),middle=Math.ceil(allIds.length/2),groups=[allIds.slice(0,middle),allIds.slice(middle)];
+ let allIds=[...new Set([...JSON.parse(existing?.ids||'[]'),...latest.keys()])].sort();
+ const ordinary=allIds.every(id=>/^[A-Za-z0-9_-]+$/.test(id));
+ if(!ordinary){const all=await env.DB.prepare("SELECT json_group_array(key) AS ids FROM rt_vehicles v,json_each(v.payload,'$.vehicles') WHERE bucket=?").bind(partition).first();allIds=[...new Set([...JSON.parse(all?.ids||'[]'),...latest.keys()])].sort();}
+ const middle=Math.ceil(allIds.length/2),groups=[allIds.slice(0,middle),allIds.slice(middle)];
  const {records:unused,...metadata}=feed;
  const parts=await Promise.all(groups.map(async ids=>{
   const response=await env.SLICES.fetch('https://slices.internal/slice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({partition,ids,records:ids.flatMap(id=>latest.has(id)?[latest.get(id)]:[]),feed:metadata,previous,now})});
@@ -145,9 +148,8 @@ async function mergeVehicles(env,partition,now){
  const vehicleJSON=parts.map(p=>p.vehicles.slice(1,-1)).filter(Boolean).join(',');
  const payload='{"snapshot_at":'+feed.timestamp+',"received_at":'+feed.received_at+',"vehicles":{'+vehicleJSON+'}}';
  if(new TextEncoder().encode(payload).length>1800000)throw Error('Vehicle history shard is full');
- const ordinary=allIds.every(id=>/^[A-Za-z0-9_-]+$/.test(id));
  const statements=parts.flatMap(p=>p.archives).map(args=>env.DB.prepare(archiveInsertSQL(ordinary)).bind(...args,partition));
- statements.push(env.DB.prepare(`INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?1,${restoredBucketSQL(ordinary)},?3) ON CONFLICT(bucket) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`).bind(partition,payload,now));
+ statements.push(env.DB.prepare(`INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?1,${restoredBucketSQL(ordinary,ordinary?allIds:null)},?3) ON CONFLICT(bucket) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`).bind(partition,payload,now));
  await env.DB.batch(statements);
  await env.DB.prepare("INSERT OR IGNORE INTO rt_meta(id,payload,updated_at) VALUES ('vehicle_tracking',?,?)").bind(JSON.stringify({started_at:now}),now).run();
  if(partition===0)await env.DB.prepare("INSERT OR IGNORE INTO rt_meta(id,payload,updated_at) VALUES ('outing_tracking',?,?)").bind(JSON.stringify({started_at:now,absence_seconds:900,max_pair_seconds:180}),now).run();

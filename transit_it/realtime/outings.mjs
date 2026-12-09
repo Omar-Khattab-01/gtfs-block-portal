@@ -78,6 +78,7 @@ export function updateActivity(state,record,feed,previousSnapshot,context=null,c
   }
  }
  activity.outings=activity.outings.filter(o=>!cutoff||localDate(o.end_at??o.last_seen_at)>=cutoff);
+ if(!open||open.end_at)activity.healthy_absence_s=Math.min(ABSENCE_SECONDS,activity.healthy_absence_s);
  for(const outing of activity.outings)if(outing.end_at)for(const visit of outing.visits||[])if(!visit.end_at){visit.end_at=visit.last_at;visit.end_reason='Outing ended after inferred absence';}
  if(activity.outings.length>64){activity.outings=activity.outings.slice(-64);activity.history_truncated=true;}
  return activity;

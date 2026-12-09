@@ -1,6 +1,12 @@
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
 const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;
+const calendar=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
+export function calendarBoundary(date){
+ let lo=Date.parse(date+'T12:00:00Z')/1000-18*3600,hi=lo+36*3600;
+ while(hi-lo>1){const mid=Math.floor((lo+hi)/2);if(calendar.format(new Date(mid*1000))<date)lo=mid;else hi=mid;}
+ return hi;
+}
 // Read metadata without transferring and parsing the entire feed on every page poll.
 const metadataSQL="SELECT id, CASE WHEN id LIKE 'feed:%' THEN json_remove(json_set(payload,'$.count',coalesce(json_extract(payload,'$.count'),json_array_length(payload,'$.records'),0),'$.undated',coalesce(json_extract(payload,'$.undated'),(SELECT count(*) FROM json_each(rt_meta.payload,'$.records') WHERE length(json_extract(value,'$.start_date'))<>8)),'$.unidentified',coalesce(json_extract(payload,'$.unidentified'),(SELECT count(*) FROM json_each(rt_meta.payload,'$.records') WHERE json_extract(value,'$.vehicle_id')=''))),'$.records','$.vehicle_buckets','$.schedule') ELSE payload END AS payload FROM rt_meta";
 export async function collect(env,now){
@@ -38,8 +44,17 @@ export async function collect(env,now){
   const previous=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(previous)status.first_check=JSON.parse(previous.payload).first_check;
   await env.DB.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('collection',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify(status),now).run();
   // Retain seven service days; each day uses at most 16 rows rather than one write per vehicle.
-  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now*1000));
+  const today=calendar.format(new Date(now*1000));
   const cutoff=new Date(Date.parse(today+'T12:00:00Z')-6*86400000).toISOString().slice(0,10);
+  const retention=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='vehicle_retention'").first();
+  if(!retention||JSON.parse(retention.payload).day!==today){
+   const boundary=calendarBoundary(cutoff),cleanup=[];
+   // Inactive records need no per-minute calculation; trim their date labels and
+   // expire them once per Ottawa day, with the same seven-date cutoff.
+   for(let bucket=0;bucket<16;bucket++)cleanup.push(env.DB.prepare("UPDATE rt_vehicles SET payload=json_set(payload,'$.vehicles',json((SELECT json_group_object(j.key,json(CASE WHEN json_type(j.value,'$.seen_dates')='array' THEN json_set(j.value,'$.seen_dates',json((SELECT json_group_array(value) FROM json_each(j.value,'$.seen_dates') WHERE value>=?1))) ELSE j.value END)) FROM json_each(rt_vehicles.payload,'$.vehicles') j WHERE coalesce(json_type(j.value,'$.last_seen_at'),'missing') NOT IN ('integer','real') OR json_extract(j.value,'$.last_seen_at')>=?2))) WHERE bucket=?3").bind(cutoff,boundary,bucket));
+   cleanup.push(env.DB.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('vehicle_retention',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify({day:today,cutoff}),now));
+   await env.DB.batch(cleanup);
+  }
   await env.DB.prepare('DELETE FROM rt_state WHERE service_date<?').bind(cutoff).run();
   await env.DB.prepare('DELETE FROM rt_outings WHERE end_date<?').bind(cutoff).run();
   await env.DB.prepare('DELETE FROM rt_profiles WHERE updated_at<?').bind(now-8*86400).run();

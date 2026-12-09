@@ -89,12 +89,18 @@ test('Dispatcher continues vehicle capture when the static schedule manifest is 
  ]}));
  try{
   const db=await mf.getD1Database('DB','api');await db.exec((await readFile(resolve(directory,'schema.sql'),'utf8')).replaceAll('\n',' '));
+  const historical=new Map();
+  for(const [id,timestamp] of [['KEPT',now-2*86400],['EXPIRED',now-8*86400]]){
+   const bucket=shard(id);if(!historical.has(bucket))historical.set(bucket,{snapshot_at:now-60,received_at:now-60,vehicles:{}});
+   historical.get(bucket).vehicles[id]={vehicle_id:id,vehicle_label:'',first_seen_at:timestamp,last_seen_at:timestamp,last_received_at:timestamp,present:false,absent_since:timestamp+60,seen_dates:['1900-01-01',localDate(timestamp)],last:{vehicle_id:id,timestamp,lat:45,lon:-75},activity:{version:1,started_at:timestamp,has_started:true,outings:[],last_observation:null,healthy_absence_s:900}};
+  }
+  for(const [bucket,document] of historical)await db.prepare('INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?,?,?)').bind(bucket,JSON.stringify(document),now-60).run();
   const api=await mf.getWorker('api');
   await api.scheduled({scheduledTime:Date.now(),cron:'* * * * *'});
   await (await mf.getWorker('secondary')).scheduled({scheduledTime:Date.now(),cron:'* * * * *'});
   let collected;for(let n=0;n<100;n++){collected=await db.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(collected)break;await new Promise(resolve=>setTimeout(resolve,30));}
   assert.ok(collected,'Scheduled dispatcher completed');const status=JSON.parse(collected.payload);assert.match(status.schedule_error,/Vehicle visibility continues/);assert.equal(status.partitions.length,12);
-  const p=await (await api.fetch('https://api.test/vehicles')).json();const records=p.shards.flatMap(d=>Object.values(d.vehicles));assert.equal(records.length,1);assert.equal(records[0].vehicle_id,'UNASSIGNED');assert.equal(records[0].present,true);
+  const p=await (await api.fetch('https://api.test/vehicles')).json();const records=p.shards.flatMap(d=>Object.values(d.vehicles));assert.equal(records.length,2);assert.equal(records.find(v=>v.vehicle_id==='UNASSIGNED').present,true);assert.equal(records.find(v=>v.vehicle_id==='EXPIRED'),undefined);const kept=records.find(v=>v.vehicle_id==='KEPT');assert.deepEqual(kept.seen_dates,[localDate(now-2*86400)]);assert.equal(kept.activity.outings.length,0);assert.equal(kept.activity.healthy_absence_s,900);
  }finally{await mf.dispose();}
 });
 test('Hybrid route assets produce persisted vehicle outing revenue estimates through the real Workers/D1 API',async()=>{
@@ -206,6 +212,29 @@ test('Hot-state processing restores every historical field and sample exactly wi
    assert.deepEqual(actual,reference,mode);
    assert.ok(!JSON.stringify(actual).includes('__history_delta'));assert.ok(!JSON.stringify(actual).includes('__trail_delta'));
   }
+  const budgetIds=Array.from({length:3000},(_,i)=>'SYNTH'+i).filter(id=>shard(id)===part).slice(0,32),budgetDoc={...original,vehicles:Object.fromEntries(budgetIds.map(id=>[id,{...structuredClone(original.vehicles.BUS),vehicle_id:id}]))};
+  await db.prepare('UPDATE rt_vehicles SET payload=? WHERE bucket=?').bind(JSON.stringify(budgetDoc),part).run();
+  const parent=await db.prepare("SELECT json_remove(payload,'$.vehicles') AS metadata,(SELECT json_group_array(key) FROM json_each(v.payload,'$.vehicles')) AS ids FROM rt_vehicles v WHERE bucket=?").bind(part).all();
+  let processingReads=0;const hotVehicles={};
+  for(const selected of [budgetIds.slice(0,16),budgetIds.slice(16)]){
+   const slice=await db.prepare(`SELECT json_group_object(i.value,json(${hotVehicleSQL("json_extract(v.payload,'$.vehicles.'||json_quote(i.value))",'1')})) AS vehicles FROM rt_vehicles v,json_each(?1) i WHERE v.bucket=?2 AND json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL`).bind(JSON.stringify(selected),part).all();
+   processingReads+=slice.meta.rows_read;Object.assign(hotVehicles,JSON.parse(slice.results[0].vehicles));
+  }
+  const assembled={...budgetDoc,vehicles:hotVehicles};
+  const budgetRestore=await db.prepare(`SELECT ${restoredBucketSQL(true,budgetIds)} AS payload,?3 AS time`).bind(part,JSON.stringify(assembled),now).all();
+  assert.deepEqual(JSON.parse(budgetRestore.results[0].payload),budgetDoc);
+  const minuteReads=parent.meta.rows_read+processingReads+budgetRestore.meta.rows_read,projectedDaily=Math.ceil(535/32)*minuteReads*1440;
+  console.info('Synthetic D1 core budget',JSON.stringify({vehicles:32,parent:parent.meta.rows_read,processing:processingReads,restore:budgetRestore.meta.rows_read,rows_read:minuteReads,projected_535_vehicles_per_day:projectedDaily}));
+  assert.ok(projectedDaily<3500000,'Core vehicle processing must leave D1 read headroom for trip records and portal traffic');
+  const inactiveIds=Array.from({length:3000},(_,i)=>'PAST'+i).filter(id=>shard(id)===part).slice(0,80),mixed=structuredClone(budgetDoc);
+  for(const id of inactiveIds){const v=structuredClone(original.vehicles.BUS);v.vehicle_id=id;v.present=false;v.absent_since=now-30;v.activity.outings=[];v.activity.last_observation=null;v.activity.healthy_absence_s=900;v.custom_null=null;mixed.vehicles[id]=v;}
+  await db.prepare('UPDATE rt_vehicles SET payload=? WHERE bucket=?').bind(JSON.stringify(mixed),part).run();
+  const activeParent=await db.prepare("SELECT json_remove(payload,'$.vehicles') AS metadata,(SELECT json_group_array(key) FROM json_each(v.payload,'$.vehicles') WHERE json_extract(value,'$.present')=1 OR coalesce(json_array_length(value,'$.activity.outings'),0)>0) AS ids FROM rt_vehicles v WHERE bucket=?").bind(part).all();
+  assert.equal(JSON.parse(activeParent.results[0].ids).length,32);
+  const preserved=await db.prepare(`SELECT ${restoredBucketSQL(true,budgetIds)} AS payload,?3 AS time`).bind(part,JSON.stringify(assembled),now).all();
+  assert.deepEqual(JSON.parse(preserved.results[0].payload),mixed);
+  const mixedReads=activeParent.meta.rows_read+processingReads+preserved.meta.rows_read,day900=Math.ceil(minuteReads/32*360+(mixedReads-minuteReads)/80*540)*1440;
+  console.info('Synthetic retained fleet budget',JSON.stringify({retained:900,active:360,projected_vehicle_rows_read_per_day:day900}));assert.ok(day900<3500000);
   const closing=structuredClone(original),state=closing.vehicles[id],out=state.activity.outings[0];
   closing.snapshot_at=now-61;closing.received_at=now-61;state.present=false;state.last_seen_at=now-960;state.activity.healthy_absence_s=840;out.start_at=now-10000;out.last_seen_at=now-960;
   const absent={kind:'vp',timestamp:now-1,received_at:now,records:[]};
