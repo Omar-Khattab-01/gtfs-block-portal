@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeProgress} from '../web/outing-math.mjs';
 import {tripBucket} from '../realtime/route-context.mjs';
-import worker,{collect} from '../realtime/worker.js';
+import worker,{collect,waitForVehicleCapture} from '../realtime/worker.js';
 import {applyVehicleSnapshot} from '../realtime/vehicles.mjs';
 import {execFileSync} from 'node:child_process';
 import {routeContext,matcherCell} from '../realtime/route-context.mjs';
@@ -78,4 +78,11 @@ test('Public reads never launch a collection or consume the HTTP background dead
  const env={DB:{prepare(){return {bind(){return this;},async all(){return {results:[]};}};}},COLLECTOR:{fetch(){assert.fail('A page view must not start collection');}}};
  const context={waitUntil(){assert.fail('No background collection from reads');}};
  for(const path of ['/live?date=2026-12-09','/vehicles'])assert.equal((await worker.fetch(new Request('https://api.test'+path),env,context)).status,200);
+});
+test('The secondary schedule tolerates a 34-second trigger offset and bounds unsuccessful polls',async()=>{
+ const now=1800000000;let reads=0;
+ const env={DB:{prepare(){return {async first(){return {received_at:++reads>=18?now:now-60};}};}}};
+ assert.equal(await waitForVehicleCapture(env,now,async()=>{}),true);assert.equal(reads,18);
+ reads=0;const unavailable={DB:{prepare(){return {async first(){reads++;return null;}};}}};
+ assert.equal(await waitForVehicleCapture(unavailable,now,async()=>{}),false);assert.equal(reads,25);
 });

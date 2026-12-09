@@ -47,18 +47,23 @@ export async function collect(env,now){
 }
 // A separate private Cron invocation owns buckets 8–15. This keeps the entire
 // service-binding tree below 32 invocations and gives each half-bucket its CPU limit.
+export async function waitForVehicleCapture(env,now,pause=()=>new Promise(resolve=>setTimeout(resolve,2000))){
+ // Cloudflare's two minute triggers can arrive several seconds apart. Waiting
+ // uses wall time, not CPU, and remains within the 50-query invocation budget.
+ for(let attempt=0;attempt<25;attempt++){
+  const row=await env.DB.prepare("SELECT json_extract(payload,'$.received_at') AS received_at FROM rt_meta WHERE id='feed:vp'").first();
+  if(row?.received_at>=Math.floor(now/60)*60)return true;
+  await pause();
+ }
+ return false;
+}
 export async function collectRemainingVehicles(env,now){
  if(!env.DB||!env.COLLECTOR)return;
  const lock=await env.DB.prepare('UPDATE rt_lock SET until_at=? WHERE id=2 AND until_at<? RETURNING id').bind(now+180,now).first();if(!lock)return;
  try{
   const prior=await env.DB.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();
   if(!prior||JSON.parse(prior.payload).dispatch_version!==2)return; // wait for safe cutover
-  let ready=false;
-  for(let attempt=0;attempt<8;attempt++){
-   const row=await env.DB.prepare("SELECT json_extract(payload,'$.received_at') AS received_at FROM rt_meta WHERE id='feed:vp'").first();
-   if(row?.received_at>=Math.floor(now/60)*60){ready=true;break;}
-   await new Promise(resolve=>setTimeout(resolve,2000));
-  }
+  const ready=await waitForVehicleCapture(env,now);
   const partitions=[];
   for(let part=8;part<16;part+=2)partitions.push(...await Promise.all([part,part+1].map(async partition=>{
    try{if(!ready)throw Error();const response=await env.COLLECTOR.fetch('https://collector.internal/vehicles?partition='+partition,{method:'POST'});if(!response.ok)throw Error();return {...await response.json(),kind:'vehicles'};}
