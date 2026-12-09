@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Route &amp; Block Distance</title>
-<meta name="description" content="Explore scheduled GTFS distance and duration by trip and vehicle block, for a single service date.">
+<meta name="description" content="OC Transpo scheduled block and trip distances from static GTFS, with a separate GTFS Realtime comparison.">
 <link rel="stylesheet" href="/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/leaflet.js" defer></script><script type="module" src="/app.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-<header class="site-header"><a href="/" class="brand" aria-label="Route and Block Distance home">Route &amp; Block Distance<span>.</span></a></header>
+<header class="site-header"><div class="brand-lockup"><a href="/" class="brand" aria-label="Route and Block Distance home">Route &amp; Block Distance<span>.</span></a><div class="agency-name">OC Transpo</div></div></header>
 <div class="layout"><main id="main" tabindex="-1">
-<nav class="portal-nav" aria-label="Distance views"><button class="active" data-view="blocks">Vehicle blocks</button><button data-view="trips">Individual trips</button><button data-view="unassigned">Unassigned trips</button><button id="live-button" disabled>Live comparison</button></nav>
+<nav class="portal-nav" aria-label="Distance views"><button class="active" data-view="blocks">Scheduled blocks</button><button data-view="trips">Scheduled trips</button><button data-view="unassigned">Scheduled unassigned trips</button><button id="live-button" disabled>Live comparison</button></nav>
 <div class="content">
 <div id="error" class="notice error" role="alert" hidden></div>
 <section id="workspace">
-<section class="page-heading"><h1 id="view-title">Vehicle blocks</h1></section>
+<section class="page-heading"><div><p class="source-context">OC Transpo · Scheduled service · Static GTFS</p><h1 id="view-title">Scheduled blocks</h1></div></section>
 <section class="feed-strip" aria-label="Schedule dates"><span id="snapshot-updated">Loading retrieval time…</span><span id="feed-coverage">Loading calendar coverage…</span></section>
 <section class="filter-panel" aria-label="Filters">
   <div class="field"><label for="date">Service date</label><input type="date" id="date"></div>
@@ -36,7 +36,7 @@
 </section>
 </section>
 <section id="live-section" hidden aria-labelledby="live-title">
-<section class="page-heading"><h1 id="live-title">Live comparison</h1></section>
+<section class="page-heading"><div><p class="source-context">OC Transpo · Live comparison · GTFS Realtime</p><h1 id="live-title">Live comparison</h1></div></section>
 <div class="feed-strip"><span id="live-updated">Connecting to live observations…</span><span id="live-coverage"></span></div>
 <div id="live-message" class="notice" role="status" hidden></div>
 <section class="filter-panel live-filters" aria-label="Live comparison filters">
