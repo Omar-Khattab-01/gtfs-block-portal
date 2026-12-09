@@ -23,7 +23,7 @@ Create a **Pages project with Git integration**, connected to `Omar-Khattab-01/g
 
 | Setting | Value |
 |---|---|
-| Project name | `transit-it-portal`, or the new name selected by the owner |
+| Project name | `route-block-distance` |
 | Production branch | `main` |
 | Framework preset | None |
 | Root directory | `transit_it` |
@@ -35,7 +35,7 @@ The build reads `../engine.py` and `../app.py` from the same repository checkout
 
 ### Automatic daily refresh
 
-The deployed portal is **https://transit-it-portal.pages.dev**. Its native Cloudflare scheduler is **https://transit-it-refresh.okhattabom.workers.dev** (read-only health response).
+The deployed portal is **https://route-block-distance.pages.dev**. Its native Cloudflare scheduler is **https://transit-it-refresh.okhattabom.workers.dev** (read-only health response).
 
 The scheduler's production Cron Trigger is **`5 0 * * *`**, daily at **00:05 UTC**, verified through the Cloudflare API after its secret was installed. It only requests a Pages build; the build downloads and processes the official feed. Cloudflare documents up to 15 minutes for new Cron Trigger changes to propagate. Publishing follows the processing time, rather than occurring at exactly 00:05.
 

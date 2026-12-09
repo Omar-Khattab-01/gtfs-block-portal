@@ -5,7 +5,7 @@ async function collect(env,now){
  if(!env.DB||!env.COLLECTOR)return;
  const lock=await env.DB.prepare('UPDATE rt_lock SET until_at=? WHERE id=1 AND until_at<? RETURNING id').bind(now+55,now).first();if(!lock)return;
  try{
-  const manifestResponse=await fetch('https://transit-it-portal.pages.dev/data/manifest.json',{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
+  const manifestResponse=await fetch('https://route-block-distance.pages.dev/data/manifest.json',{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
   if(!manifestResponse.ok)throw Error('Schedule manifest unavailable');
   const manifest=await manifestResponse.json(),schedule_sha256=manifest.meta?.sha256;
   if(!/^[a-f0-9]{64}$/.test(schedule_sha256||''))throw Error('Schedule fingerprint unavailable');
