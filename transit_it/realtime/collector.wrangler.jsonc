@@ -1,5 +1,6 @@
 {
  "name":"route-block-live-collector","main":"collector.js","account_id":"668eb8abbb62b01b8fb73c7efae82408",
  "compatibility_date":"2026-12-01","observability":{"enabled":true},"workers_dev":false,"preview_urls":false,
- "services":[{"binding":"SLICES","service":"route-block-live-slices"}]
+ "services":[{"binding":"SLICES","service":"route-block-live-slices"}],
+ "placement":{"region":"aws:us-west-1"}
 }
