@@ -116,6 +116,6 @@ export class LiveSection{
   if(!this.payload)throw Error('No live observations are available to export');
   const rows=this.selection().map(row=>({...row,service_date:$('live-date').value})),block=$('live-group').value==='blocks';
   const fields=block?['service_date','block_id','routes','trips','seen','scheduled_distance_km','scheduled_distance_missing','gps_km','observed_s','current','last_seen']:['service_date','trip_id','block_id','route_label','vehicle_id','status','scheduled_distance_km','gps_km','observed_s','progress_percent','progress_km','scheduled_progress_km','delay_s','last_seen'];
-  const {excelBytes}=await import('./export.mjs'),bytes=excelBytes(rows,fields),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`live-${block?'blocks':'trips'}-${$('live-date').value}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const {excelBytes}=await import('./export.mjs'),bytes=excelBytes(rows,fields,'Live comparison'),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`live-${block?'blocks':'trips'}-${$('live-date').value}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
 }

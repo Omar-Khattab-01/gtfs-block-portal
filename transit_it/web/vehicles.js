@@ -70,6 +70,6 @@ export class VehicleSection{
   if(!this.payload)throw Error('No vehicle observations to export');
   const rows=this.selection().map(r=>({vehicle_id:r.vehicle_id,vehicle_label:r.vehicle_label,feed_status:r.label,first_tracked_ottawa:time(r.first_seen_at),last_seen_ottawa:time(r.last_seen_at),time_since_last_seen_s:r.status==='present'?0:r.last_seen_age_s,first_missing_snapshot_ottawa:time(r.absent_since),last_position_ottawa:time(r.last?.timestamp),latitude:r.last?.lat,longitude:r.last?.lon,route_id:r.last?.route_id,trip_id:r.last?.trip_id,observed_dates:r.seen_dates}));
   const fields=['vehicle_id','vehicle_label','feed_status','first_tracked_ottawa','last_seen_ottawa','time_since_last_seen_s','first_missing_snapshot_ottawa','last_position_ottawa','latitude','longitude','route_id','trip_id','observed_dates'];
-  const {excelBytes}=await import('./export.mjs'),url=URL.createObjectURL(new Blob([excelBytes(rows,fields)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`vehicle-visibility-${day(Date.now()/1000)}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const {excelBytes}=await import('./export.mjs'),url=URL.createObjectURL(new Blob([excelBytes(rows,fields,'Vehicle visibility')],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`vehicle-visibility-${day(Date.now()/1000)}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
 }
