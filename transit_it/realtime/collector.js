@@ -2,6 +2,7 @@ import {decodeProtobuf} from './protobuf.mjs';
 import {normalizeFeed,serviceDate,instanceKey,shard,mergeObservation} from './feed.mjs';
 import {applyVehicleSnapshot,sourceIsFresh} from './vehicles.mjs';
 import {routeContext} from './route-context.mjs';
+import {hotVehicleSQL,restoredBucketSQL,archiveInsertSQL} from './history-storage.mjs';
 const URLs={vp:'https://nextrip-public-api.azure-api.net/octranspo/gtfs-rt-vp/beta/v1/VehiclePositions',tu:'https://nextrip-public-api.azure-api.net/octranspo/gtfs-rt-tp/beta/v1/TripUpdates'};
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 const dayFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -83,8 +84,14 @@ export async function vehicleSlice(request,env){
  // Direct lookup avoids scanning every stored vehicle for ordinary GTFS IDs.
  // Unusual keys use equality over json_each, preserving quotes and punctuation.
  const ordinary=ids.every(id=>typeof id==='string'&&/^[A-Za-z0-9_-]+$/.test(id));
+ const state="json_extract(v.payload,'$.vehicles.'||json_quote(i.value))";
+ // A nearly completed absence can close an outing, which still needs its full
+ // sample trail for the established 24-point archive compaction.
+ const elapsed=Number(feed.timestamp)-Number(metadata?.snapshot_at??feed.timestamp),step=Number.isFinite(elapsed)?Math.max(0,elapsed):900;
+ const strip=`(coalesce(json_extract(${state},'$.activity.healthy_absence_s'),0)+${step}<900 OR json_extract(${state},'$.present')=1 AND json_extract(?3,'$.'||json_quote(i.value))=1)`;
+ const hot=hotVehicleSQL(state,strip);
  const selected=ordinary
-  ?await env.DB.prepare("SELECT json_group_object(i.value,json(json_extract(v.payload,'$.vehicles.'||json_quote(i.value)))) AS vehicles FROM rt_vehicles v,json_each(?) i WHERE v.bucket=? AND json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL").bind(JSON.stringify(ids),partition).first()
+  ?await env.DB.prepare(`SELECT json_group_object(i.value,json(${hot})) AS vehicles FROM rt_vehicles v,json_each(?1) i WHERE v.bucket=?2 AND json_type(v.payload,'$.vehicles.'||json_quote(i.value)) IS NOT NULL`).bind(JSON.stringify(ids),partition,JSON.stringify(Object.fromEntries(records.map(r=>[r.vehicle_id,1])))).first()
   :await env.DB.prepare("SELECT json_group_object(j.key,json(j.value)) AS vehicles FROM rt_vehicles v,json_each(v.payload,'$.vehicles') j WHERE v.bucket=? AND j.key IN (SELECT value FROM json_each(?))").bind(partition,JSON.stringify(ids)).first();
  const previous=metadata?{...metadata,vehicles:JSON.parse(selected?.vehicles||'{}')}:null;
  const contexts=new Map(),budget={remaining:36,fetch:env.ROUTE_ASSETS?env.ROUTE_ASSETS.fetch.bind(env.ROUTE_ASSETS):fetch,
@@ -107,6 +114,7 @@ export async function vehicleSlice(request,env){
   // This bounds the per-minute state size without discarding historical outing rows.
   for(const state of Object.values(result.document.vehicles))if(state.activity){
    for(const outing of state.activity.outings.filter(o=>o.end_at)){
+    if(outing.__trail_delta)throw Error('A closing activity period requires its full sample trail');
     if(outing.trail.length>24){const original=outing.trail;outing.trail=original.filter((p,i)=>i===0||i===original.length-1||i%Math.ceil(original.length/22)===0).map((p,i,rows)=>{if(i===0)return p;const from=original.indexOf(rows[i-1]),to=original.indexOf(p);return original.slice(from+1,to+1).some(v=>v[3]==='gap')?[p[0],p[1],p[2],'gap']:p;});outing.trail_truncated=true;}
     const payload=JSON.stringify({vehicle_id:state.vehicle_id,vehicle_label:state.vehicle_label,outing});
     archives.push([outing.outing_id,state.vehicle_id,day(outing.start_at),day(outing.end_at),payload]);
@@ -137,8 +145,9 @@ async function mergeVehicles(env,partition,now){
  const vehicleJSON=parts.map(p=>p.vehicles.slice(1,-1)).filter(Boolean).join(',');
  const payload='{"snapshot_at":'+feed.timestamp+',"received_at":'+feed.received_at+',"vehicles":{'+vehicleJSON+'}}';
  if(new TextEncoder().encode(payload).length>1800000)throw Error('Vehicle history shard is full');
- const statements=parts.flatMap(p=>p.archives).map(args=>env.DB.prepare('INSERT OR IGNORE INTO rt_outings(outing_id,vehicle_id,start_date,end_date,payload) VALUES (?,?,?,?,?)').bind(...args));
- statements.push(env.DB.prepare('INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at').bind(partition,payload,now));
+ const ordinary=allIds.every(id=>/^[A-Za-z0-9_-]+$/.test(id));
+ const statements=parts.flatMap(p=>p.archives).map(args=>env.DB.prepare(archiveInsertSQL(ordinary)).bind(...args,partition));
+ statements.push(env.DB.prepare(`INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?1,${restoredBucketSQL(ordinary)},?3) ON CONFLICT(bucket) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`).bind(partition,payload,now));
  await env.DB.batch(statements);
  await env.DB.prepare("INSERT OR IGNORE INTO rt_meta(id,payload,updated_at) VALUES ('vehicle_tracking',?,?)").bind(JSON.stringify({started_at:now}),now).run();
  if(partition===0)await env.DB.prepare("INSERT OR IGNORE INTO rt_meta(id,payload,updated_at) VALUES ('outing_tracking',?,?)").bind(JSON.stringify({started_at:now,absence_seconds:900,max_pair_seconds:180}),now).run();

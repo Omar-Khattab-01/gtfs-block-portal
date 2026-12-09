@@ -170,3 +170,58 @@ test('A failed half-bucket commits neither active state nor archives; retry pres
   assert.ok(accounting.meta.rows_read<=4,'Direct lookup read accounting must stay within the projected Free budget');
  }finally{await mf.dispose();}
 });
+test('Hot-state processing restores every historical field and sample exactly without extra history rows',async()=>{
+ const {applyVehicleSnapshot}=await import('./vehicles.mjs');
+ const {hotVehicleSQL,restoredBucketSQL}=await import('./history-storage.mjs');
+ const referenceEntry=`import collector from './collector.js';import {applyVehicleSnapshot} from './vehicles.mjs';export default {async fetch(request,env){if(new URL(request.url).pathname==='/reference'){const b=await request.json();return Response.json(applyVehicleSnapshot(b.previous,b.records,b.feed,b.now).document);}return collector.fetch(request,env);}}`;
+ const code=(await build({stdin:{contents:referenceEntry,resolveDir:directory,sourcefile:'reference-entry.js'},bundle:true,write:false,format:'esm',target:'es2022'})).outputFiles[0].text;
+ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'collector',modules:[{type:'ESModule',path:resolve(directory,'fixture-hot.js'),contents:code}],modulesRoot:directory,compatibilityDate:'2026-12-01',d1Databases:{DB:'hot-runtime'},serviceBindings:{SLICES:'collector'}}]}));
+ try{
+  const db=await mf.getD1Database('DB','collector');await db.exec((await readFile(resolve(directory,'schema.sql'),'utf8')).replaceAll('\n',' '));
+  const now=Math.floor(Date.now()/1000),id='BUS',part=shard(id),record={vehicle_id:id,trip_id:'T',start_date:'20261209',timestamp:now-61,lat:45,lon:-75};
+  const original=applyVehicleSnapshot(null,[record],{timestamp:now-61,received_at:now-61},now-61).document,o=original.vehicles[id].activity.outings[0],current=o.visits[0];
+  o.visits=Array.from({length:29},(_,i)=>({...structuredClone(current),visit_id:'older:'+i,key:'older:'+i,trip_id:'OLD'+i,end_at:now-200+i,paths:[{method:'gps',points:Array.from({length:25},(_,j)=>[now-1000+i*25+j,45+j*.00001,-75+j*.00001])}]}));o.visits.push(current);
+  o.trail=Array.from({length:96},(_,i)=>[now-61-(95-i)*60,45+i*.00001,-75,i%17===0?'gap':'gps',{from:[now-121-(95-i)*60,45,-75]}]);
+  o.prior_trace={trips:{legacy:{trip_id:'LEGACY'}},trail:[[now-10000,45,-75,'start']],trail_truncated:true};o.prior_trip_history=[{trip_id:'LEGACY',scheduled_km:null,paths:[]}];
+  const hotResult=await db.prepare('INSERT INTO rt_vehicles(bucket,payload,updated_at) VALUES (?,?,?)').bind(part,JSON.stringify(original),now-61).run();
+  const projected=await db.prepare(`SELECT ${hotVehicleSQL("json_extract(payload,'$.vehicles.BUS')",'1')} AS hot FROM rt_vehicles WHERE bucket=?`).bind(part).all();
+  assert.ok(projected.results[0].hot.length<JSON.stringify(original.vehicles[id]).length/4);
+  const hot={...original,vehicles:{[id]:JSON.parse(projected.results[0].hot)}};
+  const newRecord={...record,timestamp:now-1,lat:45.001},feed={kind:'vp',timestamp:now-1,received_at:now,records:[newRecord]};
+  const delta=applyVehicleSnapshot(hot,[newRecord],feed,now).document;
+  const restored=await db.prepare(`SELECT ${restoredBucketSQL()} AS payload,?3 AS time`).bind(part,JSON.stringify(delta),now).all();
+  assert.deepEqual(JSON.parse(restored.results[0].payload),JSON.parse(JSON.stringify(applyVehicleSnapshot(original,[newRecord],feed,now).document)));
+  assert.ok(restored.meta.rows_read<12,'Native history restoration must not scan each historical sample or visit');
+  console.info('Synthetic history projection',JSON.stringify({full_bytes:JSON.stringify(original.vehicles[id]).length,processing_bytes:projected.results[0].hot.length,projection_rows_read:projected.meta.rows_read,restoration_rows_read:restored.meta.rows_read}));
+  const worker=await mf.getWorker('collector');
+  for(const mode of ['same','new-trip','duplicate','outage','legacy']){
+   const before=structuredClone(original);if(mode==='legacy')delete before.vehicles[id].activity.outings[0].visits;
+   const next={...newRecord,...(mode==='new-trip'?{trip_id:'OTHER'}:{}),...(mode==='duplicate'?{timestamp:record.timestamp}:{})};
+   const source={...feed,records:[next],...(mode==='outage'?{last_failure_at:now-10}:{})};
+   await db.prepare('UPDATE rt_vehicles SET payload=? WHERE bucket=?').bind(JSON.stringify(before),part).run();
+   await db.prepare("INSERT INTO rt_meta(id,payload,updated_at) VALUES ('feed:vp',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(JSON.stringify(source),now).run();
+   const response=await worker.fetch('https://collector.internal/vehicles?partition='+part,{method:'POST'});assert.equal(response.status,200,mode);
+   const actual=JSON.parse((await db.prepare('SELECT payload FROM rt_vehicles WHERE bucket=?').bind(part).first()).payload);
+   const reference=await (await worker.fetch('https://collector.internal/reference',{method:'POST',body:JSON.stringify({previous:before,records:[next],feed:source,now})})).json();
+   assert.deepEqual(actual,reference,mode);
+   assert.ok(!JSON.stringify(actual).includes('__history_delta'));assert.ok(!JSON.stringify(actual).includes('__trail_delta'));
+  }
+  const closing=structuredClone(original),state=closing.vehicles[id],out=state.activity.outings[0];
+  closing.snapshot_at=now-61;closing.received_at=now-61;state.present=false;state.last_seen_at=now-960;state.activity.healthy_absence_s=840;out.start_at=now-10000;out.last_seen_at=now-960;
+  const absent={kind:'vp',timestamp:now-1,received_at:now,records:[]};
+  await db.prepare('UPDATE rt_vehicles SET payload=? WHERE bucket=?').bind(JSON.stringify(closing),part).run();
+  await db.prepare("UPDATE rt_meta SET payload=? WHERE id='feed:vp'").bind(JSON.stringify(absent)).run();
+  assert.equal((await worker.fetch('https://collector.internal/vehicles?partition='+part,{method:'POST'})).status,200);
+  const archive=JSON.parse((await db.prepare('SELECT payload FROM rt_outings WHERE outing_id=?').bind(out.outing_id).first()).payload).outing;
+  const fullClosed=await (await worker.fetch('https://collector.internal/reference',{method:'POST',body:JSON.stringify({previous:closing,records:[],feed:absent,now})})).json();
+  const expectedClosed=fullClosed.vehicles[id].activity.outings[0],{trail:oldTrail,trail_truncated:oldFlag,...expectedFields}=expectedClosed,{trail:compactTrail,trail_truncated:compactFlag,...actualFields}=archive;
+  assert.deepEqual(actualFields,expectedFields);assert.equal(archive.visits.length,30);assert.ok(compactTrail.length<=24);assert.equal(compactTrail[0][0],oldTrail[0][0]);assert.equal(compactTrail.at(-1)[0],oldTrail.at(-1)[0]);assert.equal(compactFlag,true);
+  // An oversized restored record must fail atomically, rather than dropping its history.
+  const oversized=structuredClone(original);oversized.vehicles[id].activity.outings[0].visits[0].retained_note='x'.repeat(1820000);
+  const oldPayload=JSON.stringify(oversized);
+  await db.prepare('UPDATE rt_vehicles SET payload=? WHERE bucket=?').bind(oldPayload,part).run();
+  await db.prepare("UPDATE rt_meta SET payload=? WHERE id='feed:vp'").bind(JSON.stringify(feed)).run();
+  assert.equal((await worker.fetch('https://collector.internal/vehicles?partition='+part,{method:'POST'})).status,503);
+  assert.equal((await db.prepare('SELECT payload FROM rt_vehicles WHERE bucket=?').bind(part).first()).payload,oldPayload);
+ }finally{await mf.dispose();}
+});

@@ -10,7 +10,7 @@ export function visitFor(outing,r,context){
  const key=visitKey(r);let visit=outing.visits.at(-1);
  if(!visit||visit.key!==key){
   if(visit&&!visit.end_at){visit.end_at=visit.last_at;visit.end_reason='Trip assignment changed';}
-  visit={visit_id:outing.outing_id+':trip:'+outing.visits.length,key,trip_id:r.trip_id||'',service_date:context?.service_date||r.start_date||'',start_time:r.start_time||'',route_id:context?.route_id||r.route_id||'',block_id:context?.block_id||'',scheduled_km:context?.scheduled_km??null,first_at:r.timestamp,last_at:r.timestamp,end_at:null,
+  visit={visit_id:outing.outing_id+':trip:'+(outing.visits.length+(outing.__history_prefix_count||0)),key,trip_id:r.trip_id||'',service_date:context?.service_date||r.start_date||'',start_time:r.start_time||'',route_id:context?.route_id||r.route_id||'',block_id:context?.block_id||'',scheduled_km:context?.scheduled_km??null,first_at:r.timestamp,last_at:r.timestamp,end_at:null,
    first_position:[r.timestamp,r.lat,r.lon],last_position:[r.timestamp,r.lat,r.lon],paths:[],observed_s:0,revenue_s:0,shape_km:0,gps_km:0,revenue_km:0,gap_count:0};
   outing.visits.push(visit);
  }

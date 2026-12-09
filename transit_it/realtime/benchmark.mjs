@@ -9,6 +9,9 @@ import {pathToFileURL} from 'node:url';
 import {applyVehicleSnapshot} from './vehicles.mjs';
 import {shard} from './feed.mjs';
 import {tripBucket} from './route-context.mjs';
+import {hotVehicleSQL} from './history-storage.mjs';
+import {DatabaseSync} from 'node:sqlite';
+const projectionDB=new DatabaseSync(':memory:'),project=projectionDB.prepare('SELECT '+hotVehicleSQL('?1','1')+' AS state');
 const modeArg=process.argv.find(x=>x.startsWith('--mode='));
 if(!modeArg){const results=['before','after'].map(mode=>JSON.parse(execFileSync(process.execPath,['--expose-gc',new URL(import.meta.url).pathname,'--mode='+mode],{encoding:'utf8',maxBuffer:4*1024*1024})));console.log(JSON.stringify({note:'Node main-thread CPU, synthetic data; garbage collection before each measurement; separate processes, not Cloudflare CPU limits',results},null,2));process.exit(0);}
 const root=resolve(new URL('../..',import.meta.url).pathname),directory=await mkdtemp(join(tmpdir(),'route-block-cpu-'));
@@ -33,7 +36,7 @@ async function bundle(before){
  const out=await build({entryPoints:[join(root,'transit_it/realtime/collector.js')],bundle:true,write:false,format:'esm',target:'es2022',plugins:before?[{name:'baseline',setup(b){b.onLoad({filter:/\.(mjs|js)$/},async args=>({contents:execFileSync('git',['show','045c2dc:'+relative(root,args.path)],{cwd:root,encoding:'utf8'}),loader:'js'}));}}]:[]});
  const path=join(directory,before?'before.mjs':'after.mjs');await writeFile(path,out.outputFiles[0].text);return path;
 }
-function fixture(part,before,module){let reads=0,writes=0,assetBytes=0;const leaves=[];let queue=Promise.resolve();const previous=JSON.parse(buckets[part]),{vehicles,...stateMetadata}=previous,stateJSON=new Map(Object.entries(vehicles).map(([id,v])=>[id,JSON.stringify(v)]));
+function fixture(part,before,module){let reads=0,writes=0,assetBytes=0;const leaves=[];let queue=Promise.resolve();const previous=JSON.parse(buckets[part]),{vehicles,...stateMetadata}=previous,stateJSON=new Map(Object.entries(vehicles).map(([id,v])=>[id,before?JSON.stringify(v):project.get(JSON.stringify(v)).state]));
  const env={DB:{prepare(sql){let args=[];return {bind(...values){args=values;return this;},async first(){reads++;
   if(sql.includes("json_remove(payload,'$.vehicles')"))return {metadata:JSON.stringify(stateMetadata),ids:JSON.stringify(Object.keys(vehicles))};
   if(sql.includes('json_group_object'))return {vehicles:'{'+JSON.parse(sql.includes('json_group_object(i.value')?args[0]:args[1]).filter(id=>stateJSON.has(id)).map(id=>JSON.stringify(id)+':'+stateJSON.get(id)).join(',')+'}'};
