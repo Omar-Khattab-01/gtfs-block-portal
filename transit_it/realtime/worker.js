@@ -1,3 +1,26 @@
+// Cache public report bodies, never collector requests or authenticated responses.
+// Both dispatcher stamps participate: a completed second half invalidates a
+// report cached after the first half. Each region maintains its own cache.
+export async function reportCache(request,env,ctx,selection,cache=globalThis.caches?.default){
+ if(!cache||!ctx?.waitUntil||request.headers.has('Authorization')||request.headers.has('Cookie'))return null;
+ try{
+  const version=await env.DB.prepare("SELECT group_concat(id||':'||updated_at,'|') AS stamp,count(*) AS n FROM (SELECT id,updated_at FROM rt_meta WHERE id IN ('collection','vehicle_collection') ORDER BY id)").first();
+  if(version?.n!==2)return null;
+  const url=new URL('/__report-cache/v1',request.url);
+  for(const key of ['date','start','end','vehicle','cursor'])url.searchParams.set(key,selection[key]||'');
+  url.searchParams.set('version',version.stamp);
+  const key=new Request(url),hit=await cache.match(key);
+  return {key,cache,ctx,hit:hit?withHeaders(hit,'hit'):null};
+ }catch{return null;}
+}
+function withHeaders(response,result){const headers=new Headers(response.headers);headers.set('Cache-Control','public, max-age=15');headers.set('X-Report-Cache',result);return new Response(response.body,{status:response.status,headers});}
+export function storeReport(cacheState,response){
+ if(!cacheState||!response.ok)return response;
+ const copy=response.clone(),headers=new Headers(copy.headers);headers.set('Cache-Control','public, max-age=60');
+ cacheState.ctx.waitUntil(cacheState.cache.put(cacheState.key,new Response(copy.body,{status:copy.status,headers})).catch(()=>{}));
+ return withHeaders(response,'miss');
+}
+
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -119,6 +142,7 @@ export default {
    if(vehicle.length>200||/[\x00-\x1f]/.test(vehicle))return json({error:'Invalid vehicle ID'},400);
    if(cursor){try{boundary=JSON.parse(cursor);if(!Array.isArray(boundary)||boundary.length!==2||!validDate(boundary[0])||typeof boundary[1]!=='string'||boundary[1].length>400)throw Error();}catch{return json({error:'Invalid history cursor'},400);}}
    try{
+    const cached=await reportCache(request,env,ctx,{date,start,end,vehicle,cursor});if(cached?.hit)return cached.hit;
     const clauses=[],args=[];
     if(start){clauses.push('start_date<=? AND end_date>=?');args.push(end,start);}
     if(vehicle){clauses.push('vehicle_id=?');args.push(vehicle);}
@@ -129,7 +153,7 @@ export default {
     const [state,metadata,archive]=await Promise.all([cursor?{results:[]}:stateQuery.all(),cursor?{results:[]}:env.DB.prepare(metadataSQL+" WHERE id IN ('feed:vp','vehicle_tracking','outing_tracking','collection','vehicle_collection')").all(),archiveQuery.all()]);
     const meta={};for(const r of metadata.results){const data=JSON.parse(r.payload);meta[r.id==='feed:vp'?'vp':r.id]=data;}
     const last=archive.results[499],next=archive.results.length>500?JSON.stringify([last.end_date,last.outing_id]):null;
-    return new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"history_limited":false,"next_cursor":'+JSON.stringify(next)+',"report_date":'+JSON.stringify(date)+',"report_start":'+JSON.stringify(start)+',"report_end":'+JSON.stringify(end)+',"archived":['+archive.results.slice(0,500).map(row=>row.payload).join(',')+'],"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}});
+    return storeReport(cached,new Response('{"configured":true,"server_time":'+Math.floor(Date.now()/1000)+',"meta":'+JSON.stringify(meta)+',"history_limited":false,"next_cursor":'+JSON.stringify(next)+',"report_date":'+JSON.stringify(date)+',"report_start":'+JSON.stringify(start)+',"report_end":'+JSON.stringify(end)+',"archived":['+archive.results.slice(0,500).map(row=>row.payload).join(',')+'],"shards":['+state.results.map(row=>row.payload).join(',')+']}',{headers:{...headers,'Cache-Control':'public, max-age=15'}}));
    }catch{return json({error:'Vehicle visibility is temporarily unavailable'},503);}
   }
   const date=u.searchParams.get('date')||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());

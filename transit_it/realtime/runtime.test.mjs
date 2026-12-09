@@ -101,6 +101,8 @@ test('Dispatcher continues vehicle capture when the static schedule manifest is 
   let collected;for(let n=0;n<100;n++){collected=await db.prepare("SELECT payload FROM rt_meta WHERE id='collection'").first();if(collected)break;await new Promise(resolve=>setTimeout(resolve,30));}
   assert.ok(collected,'Scheduled dispatcher completed');const status=JSON.parse(collected.payload);assert.match(status.schedule_error,/Vehicle visibility continues/);assert.equal(status.partitions.length,12);
   const p=await (await api.fetch('https://api.test/vehicles')).json();const records=p.shards.flatMap(d=>Object.values(d.vehicles));assert.equal(records.length,2);assert.equal(records.find(v=>v.vehicle_id==='UNASSIGNED').present,true);assert.equal(records.find(v=>v.vehicle_id==='EXPIRED'),undefined);const kept=records.find(v=>v.vehicle_id==='KEPT');assert.deepEqual(kept.seen_dates,[localDate(now-2*86400)]);assert.equal(kept.activity.outings.length,0);assert.equal(kept.activity.healthy_absence_s,900);
+  let cacheHit=false;for(let attempt=0;attempt<20;attempt++){const response=await api.fetch('https://api.test/vehicles');cacheHit=response.headers.get('X-Report-Cache')==='hit';await response.text();if(cacheHit)break;await new Promise(resolve=>setTimeout(resolve,10));}assert.equal(cacheHit,true,'Actual Workers cache reuses a completed public report');
+  await db.prepare("UPDATE rt_meta SET updated_at=? WHERE id='vehicle_collection'").bind(now+1).run();const invalidated=await api.fetch('https://api.test/vehicles');assert.equal(invalidated.headers.get('X-Report-Cache'),'miss');await invalidated.text();
  }finally{await mf.dispose();}
 });
 test('Hybrid route assets produce persisted vehicle outing revenue estimates through the real Workers/D1 API',async()=>{
