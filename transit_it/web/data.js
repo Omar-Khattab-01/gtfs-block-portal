@@ -64,9 +64,9 @@ export class PortalData{
   const result=await this.request(`/api/query?${p}`),view=p.get('view');
   const fields=view==='blocks'?['block_id','routes','trips','distance_km','distance_missing','running_s','duration_missing','span_s','gaps_s','overlap_s','start','end','service_ids']:
    ['trip_id','block_id','service_id','route_id','route_label','trip_headsign','first_stop_name','last_stop_name','distance_km','raw_distance','duration_s','start','end','stop_count'];
-  const rows=result.rows.map(row=>({...row,service_date:result.date,distance_units_assumption:this.manifest.meta.units,feed_sha256:this.manifest.meta.sha256}));
+  const rows=result.rows.map(row=>({...row,service_date:result.date,distance_units_assumption:this.manifest.meta.units}));
   const {excelBytes}=await import('./export.mjs');
-  const bytes=excelBytes(rows,['service_date','distance_units_assumption','feed_sha256',...fields]);
+  const bytes=excelBytes(rows,['service_date','distance_units_assumption',...fields]);
   const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`route-block-distance-${view}-${result.date}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
 }

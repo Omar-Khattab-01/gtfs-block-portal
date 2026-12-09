@@ -12,6 +12,14 @@ const duration = n => n == null ? 'Unavailable' : `${num(Math.floor(n/3600))}h $
 let view='blocks', offset=0, meta=null, result=null, queryVersion=0, currentBlock=null;
 let journeyMap=null,detailGeneration=0,detailRequest=0;
 const LIMIT=75;
+const timeDefinitions={
+ span:'Time from the block’s earliest trip departure to its latest trip arrival on the selected service date. Includes trip running time and gaps.',
+ gaps:'Total uncovered time between scheduled trips in the block. May include layovers, breaks, or vehicle movements not described by the schedule. Overlaps are counted separately.'
+};
+let timeHelpId=0;
+function timeHelp(label,key){const id=`time-help-${++timeHelpId}`;return `<span class="time-help" tabindex="0" aria-describedby="${id}">${esc(label)} <span class="help-icon" aria-hidden="true">ⓘ</span><span class="time-tooltip" role="tooltip" id="${id}">${esc(timeDefinitions[key])}</span></span>`;}
+function timeLegend(){return `<aside class="time-legend" aria-label="Time legend"><strong>Time legend</strong><dl><div><dt>Elapsed span</dt><dd>${esc(timeDefinitions.span)}</dd></div><div><dt>Gaps</dt><dd>${esc(timeDefinitions.gaps)}</dd></div></dl><p>Excel time fields ending in <code>_s</code> contain seconds: 3,600 seconds = 1 hour. Gaps do not establish deadhead distance.</p></aside>`;}
+
 const titles={blocks:['Vehicle blocks','Block overview'],trips:['Individual trips','Trip overview'],unassigned:['Unassigned trips','Trips without a block']};
 async function api(path){return portalData.request(path);}
 function showError(error){$('error').textContent=error.message||String(error);$('error').hidden=false;}
@@ -68,13 +76,15 @@ function render(data){
  if(data.frequency_templates_excluded)notes.push(`${num(data.frequency_templates_excluded)} frequency templates excluded: repeated departures are not expanded.`);
  if(meta.undefined_service_trips)notes.push(`${num(meta.undefined_service_trips)} feed trips reference undefined service IDs and cannot be scheduled.`);
  $('date-note').textContent=notes.join(' ');$('date-note').hidden=!notes.length;
+ $('time-legend').innerHTML=view==='blocks'?timeLegend():'';
+ $('time-legend').hidden=view!=='blocks';
  const head=view==='blocks'?['Block ID','Routes','Trips','Distance · km','Running time','Elapsed span','Gaps / overlaps','Start / end']:['Trip ID / block','Route / destination','From / to','Distance · km','Duration','Start / end'];
- $('results').tHead.innerHTML=`<tr>${head.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr>`;
+ $('results').tHead.innerHTML=`<tr>${head.map(h=>`<th scope="col">${h==='Elapsed span'?timeHelp(h,'span'):h==='Gaps / overlaps'?timeHelp(h,'gaps'):esc(h)}</th>`).join('')}</tr>`;
  const rows=data.rows.map(r=>view==='blocks'?`<tr>
  <td><button class="record-link" data-block="${esc(r.block_id)}">${esc(r.block_id)}</button></td>
  <td class="routes-cell">${tags(r.routes)}</td><td class="numeric">${num(r.trips)}</td>
  <td class="numeric">${distanceCell(r)}</td><td class="numeric">${duration(r.running_s)}${r.duration_missing?'<span class="cell-secondary warning-value">Partial</span>':''}</td>
- <td class="numeric">${duration(r.span_s)}</td><td class="numeric">${duration(r.gaps_s)}${r.overlap_s?`<span class="cell-secondary warning-value">${duration(r.overlap_s)} overlap</span>`:''}</td>
+ <td class="numeric" title="${esc(timeDefinitions.span)}">${duration(r.span_s)}</td><td class="numeric" title="${esc(timeDefinitions.gaps)}">${duration(r.gaps_s)}${r.overlap_s?`<span class="cell-secondary warning-value">${duration(r.overlap_s)} overlap</span>`:''}</td>
  <td class="code">${clock(r.start)}<span class="cell-secondary code">${clock(r.end)}</span></td></tr>`:
  `<tr><td>${tripLink(r)}<span class="cell-secondary">Block ${esc(r.block_id||'unassigned')}</span></td><td>${tags([r.route_label])}<span class="cell-secondary">${esc(r.trip_headsign||r.route_name)}</span></td><td>${esc(r.first_stop_name)}<span class="cell-secondary">${esc(r.last_stop_name)}</span></td><td class="numeric">${km(r.distance_km)}</td><td class="numeric">${duration(r.duration_s)}</td><td class="code">${clock(r.start)}<span class="cell-secondary code">${clock(r.end)}</span></td></tr>`).join('');
  $('results').tBodies[0].innerHTML=rows||`<tr><td class="empty" colspan="${head.length}">No records match this date and these filters.</td></tr>`;
@@ -101,7 +111,7 @@ async function loadDetailMap(trips,stopTimes=null){
   });
  }catch(e){console.error('Map display failed',e);$('map-status').textContent='Map could not be displayed. Distance and time details remain available.';}
 }
-function stats(items){return `<div class="detail-grid">${items.map(([label,value])=>`<div class="detail-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('')}</div>`;}
+function stats(items){return `<div class="detail-grid">${items.map(([label,value,help])=>`<div class="detail-stat"${help?` title="${esc(timeDefinitions[help])}"`:''}><span>${help?timeHelp(label,help):esc(label)}</span><strong>${esc(value)}</strong></div>`).join('')}</div>`;}
 async function showBlock(id){
  const request=++detailRequest;
  try{
@@ -114,7 +124,8 @@ async function showBlock(id){
  const timeline=s.span_s>0?`<h3>Block timeline</h3><div class="timeline" aria-label="Scheduled trips with gaps between them">${data.trips.filter(t=>t.duration_s!=null).map(t=>`<button class="timeline-segment" data-trip="${esc(t.trip_id)}" data-left="${100*(t.start-s.start)/s.span_s}" data-width="${100*t.duration_s/s.span_s}" title="${esc(t.route_label+' · '+t.trip_id+' · '+clock(t.start)+'–'+clock(t.end))}" aria-label="Open trip ${esc(t.trip_id)}"></button>`).join('')}</div><div class="time-axis"><span>${clock(s.start)}</span><span>${clock(s.end)}</span></div><p class="timeline-caption">Red segments are scheduled trips. Empty intervals are gaps; they can include layover or unreported vehicle movements.</p>`:'';
  openDetail(`Block ${id}`,`SERVICE DATE ${$('date').value}`,`
  <p>${tags(s.routes)} <span class="muted">${s.trips} trips · Services ${esc(s.service_ids.join(', '))}</span></p>
- ${stats([['Scheduled distance',`${km(s.distance_km)} km${s.distance_missing?' · partial':''}`],['Trip running time',duration(s.running_s)],['Block elapsed span',duration(s.span_s)],['Gaps between trips',duration(s.gaps_s)]])}
+ ${stats([['Scheduled distance',`${km(s.distance_km)} km${s.distance_missing?' · partial':''}`],['Trip running time',duration(s.running_s)],['Block elapsed span',duration(s.span_s),'span'],['Gaps between trips',duration(s.gaps_s),'gaps']])}
+ ${timeLegend()}
  ${note.length?`<div class="notice">${esc(note.join(' '))}</div>`:''}${mapSection()}${timeline}
  <h3>Trip sequence</h3><div class="table-wrap"><table><thead><tr><th>Trip / route</th><th>From / to</th><th>Departure / arrival</th><th>Distance · km</th><th>Duration</th><th>Gap before</th></tr></thead><tbody>${data.trips.map((t,i)=>{
  const previous=data.trips[i-1];let gap=previous&&previous.duration_s!=null&&t.duration_s!=null?t.start-previous.end:null;
